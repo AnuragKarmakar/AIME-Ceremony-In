@@ -18,6 +18,8 @@ const REQUIRED_BEINGS = 4;
 const MAX_STORY_LENGTH = 5_000;
 const MAX_SHORT_TEXT_LENGTH = 200;
 const MAX_NOTE_LENGTH = 500;
+/** Matches the cap in the wizard (see MAX_OTHER_LANGUAGES in lib/languages.ts). */
+const MAX_OTHER_LANGUAGES = 20;
 const MAX_REASON_LENGTH = 2_000;
 
 /** Generous ceilings for the Agreements step (3 agreements, 16 statements today). */
@@ -42,6 +44,12 @@ const InputSchema = z.object({
   lastName: z.string().trim().min(1).max(MAX_SHORT_TEXT_LENGTH),
   email: z.string().trim().max(MAX_SHORT_TEXT_LENGTH).regex(EMAIL_PATTERN, "Email is not a valid address."),
   motherTongue: z.string().trim().min(1).max(MAX_SHORT_TEXT_LENGTH),
+  /** Languages spoken besides the mother tongue; optional. */
+  otherLanguages: z
+    .array(z.string().trim().min(1).max(MAX_SHORT_TEXT_LENGTH))
+    .max(MAX_OTHER_LANGUAGES)
+    .optional()
+    .default([]),
   city: z.string().trim().min(1).max(MAX_SHORT_TEXT_LENGTH),
   country: z.string().trim().min(1).max(MAX_SHORT_TEXT_LENGTH),
   story: z.string().trim().min(MIN_STORY_LENGTH).max(MAX_STORY_LENGTH),
@@ -138,6 +146,12 @@ function toAirtableFields(
     "Has Golden Ticket": goldenTicketVerified,
     "Submitted At": submittedAt.toISOString(),
   };
+
+  // Written only when there is something to say: it needs its own column in
+  // the Airtable table ("Other Languages"), and Airtable rejects a whole
+  // record that names a column it does not have.
+  const otherLanguages = data.otherLanguages.map(clean).filter((l) => l.length > 0);
+  if (otherLanguages.length > 0) fields["Other Languages"] = otherLanguages.join(", ");
 
   // Beings get one column pair each so they stay readable in the grid.
   for (let i = 0; i < REQUIRED_BEINGS; i++) {

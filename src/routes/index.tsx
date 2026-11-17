@@ -12,6 +12,7 @@ import {
   type VisaPathContent,
 } from "@/lib/wagtail.functions";
 import { LanguageCombobox } from "@/components/LanguageCombobox";
+import { OtherLanguagesPicker } from "@/components/OtherLanguagesPicker";
 import { QuizScreen } from "@/components/QuizScreen";
 import { AgreementsScreen } from "@/components/AgreementsScreen";
 import { SplashScreen } from "@/components/SplashScreen";
@@ -27,7 +28,15 @@ export const Route = createFileRoute("/")({
 });
 
 type StepKey =
-  "welcome" | "path" | "identity" | "story" | "result" | "quiz" | "agreements" | "journey";
+  | "welcome"
+  | "path"
+  | "identity"
+  | "languages"
+  | "story"
+  | "result"
+  | "quiz"
+  | "agreements"
+  | "journey";
 
 // The Ceremony (result) step sits before the quiz on purpose: an applicant
 // who doesn't pass the reflection evaluation (canProceed === false) never
@@ -46,6 +55,7 @@ const STEPS: { key: StepKey; label: string }[] = [
   { key: "welcome", label: "Welcome" },
   { key: "path", label: "Visa Path" },
   { key: "identity", label: "Who you are" },
+  { key: "languages", label: "Your languages" },
   { key: "story", label: "Your story" },
   { key: "result", label: "Ceremony" },
   { key: "quiz", label: "Relational Check-in" },
@@ -63,6 +73,7 @@ const STEP_THEME: Record<StepKey, { bg: string; tone: "dark" | "light" }> = {
   welcome: { bg: "#47289F", tone: "dark" }, // L1 Welcome
   path: { bg: "#571397", tone: "dark" }, // L2 Visa Path
   identity: { bg: "#005454", tone: "dark" }, // L6 Systems
+  languages: { bg: "#005454", tone: "dark" }, // continues "Who you are", so no colour change between the two
   story: { bg: "#0404AC", tone: "dark" }, // L3 Your Story
   result: { bg: "#7989FF", tone: "light" }, // L8 Ceremony
   quiz: { bg: "#CFC52C", tone: "light" }, // L4 Practice
@@ -228,6 +239,8 @@ type FormState = {
   lastName: string;
   email: string;
   motherTongue: string;
+  /** Languages spoken besides the mother tongue. Optional, so may be empty. */
+  otherLanguages: string[];
   city: string;
   country: string;
   story: string;
@@ -246,6 +259,7 @@ function createBlankForm(): FormState {
     lastName: "",
     email: "",
     motherTongue: "",
+    otherLanguages: [],
     city: "",
     country: "",
     story: "",
@@ -268,7 +282,10 @@ function createBlankForm(): FormState {
 // Nothing saved here is ever sent to Airtable: the server only hears about an
 // applicant when their ceremony ends (see storeSubmission).
 const PROGRESS_STORAGE_KEY = "aime-ceremony-in:progress";
-const PROGRESS_STORAGE_VERSION = 1;
+const PROGRESS_STORAGE_VERSION = 2;
+// Version 1 saves were made before the "Your languages" step existed, so every
+// step after "Who you are" sat one place earlier. They are still honoured.
+const FIRST_STEP_MOVED_BY_LANGUAGES = 3;
 
 type SavedProgress = {
   version: number;
@@ -295,12 +312,16 @@ function loadSavedProgress(): SavedProgress | null {
     // Bail on anything that doesn't look like our own shape — a version bump
     // after a form-field change, corrupted JSON, or another app's leftover key.
     if (
-      parsed.version !== PROGRESS_STORAGE_VERSION ||
+      (parsed.version !== PROGRESS_STORAGE_VERSION && parsed.version !== 1) ||
       !parsed.form ||
       typeof parsed.stepIdx !== "number" ||
       !Number.isInteger(parsed.stepIdx)
     ) {
       return null;
+    }
+    // Translate an older save's step number to today's step list.
+    if (parsed.version === 1 && parsed.stepIdx >= FIRST_STEP_MOVED_BY_LANGUAGES) {
+      parsed.stepIdx += 1;
     }
     // A save sitting on River Run belongs to a ceremony that was already
     // submitted (older builds saved again after finishing). Offering it as
@@ -325,6 +346,9 @@ function loadSavedProgress(): SavedProgress | null {
         quizAnswers: { ...blank.quizAnswers, ...saved.quizAnswers },
         agreementsAccepted: { ...saved.agreementsAccepted },
         agreementAnswers: { ...saved.agreementAnswers },
+        otherLanguages: Array.isArray(saved.otherLanguages)
+          ? saved.otherLanguages.filter((l): l is string => typeof l === "string")
+          : [],
       },
       evaluation: parsed.evaluation ?? null,
       quizPage: toIndex(parsed.quizPage, QUIZ_PAGES.length - 1),
@@ -585,6 +609,7 @@ function CeremonyIn() {
           lastName: form.lastName,
           email: form.email,
           motherTongue: form.motherTongue,
+          otherLanguages: form.otherLanguages,
           city: form.city,
           country: form.country,
           story: form.story,
@@ -821,6 +846,13 @@ function CeremonyIn() {
                 setField={setField}
                 ticketError={ticketError}
                 onRemoveTicket={() => setField("goldenTicket", "")}
+              />
+            )}
+            {step === "languages" && (
+              <OtherLanguagesScreen
+                motherTongue={form.motherTongue}
+                languages={form.otherLanguages}
+                setLanguages={(next) => setField("otherLanguages", next)}
               />
             )}
             {step === "story" && (
@@ -1197,7 +1229,7 @@ function WelcomeScreen({
           5 Visa Paths
         </div>
         <div className="inline-flex items-center gap-1.5 rounded-full border-[1.5px] border-ink px-3.5 py-[7px] font-mono text-[10px] tracking-[0.08em] text-ink uppercase">
-          8 Ceremony Steps
+          {STEPS.length} Ceremony Steps
         </div>
       </div>
     </div>
@@ -1513,6 +1545,35 @@ function IdentityScreen({
   );
 }
 
+/* ------------------------- 3a. Other languages ------------------------- */
+
+function OtherLanguagesScreen({
+  motherTongue,
+  languages,
+  setLanguages,
+}: {
+  motherTongue: string;
+  languages: string[];
+  setLanguages: (next: string[]) => void;
+}) {
+  return (
+    <div className="ceremony-card mx-auto max-w-xl p-7 sm:p-10">
+      <SectionHeader
+        eyebrow="Your languages"
+        title="What other languages do you speak?"
+        subtitle={`Besides ${motherTongue || "your mother tongue"}. Add as many as you like, or none at all. This page is optional.`}
+      />
+      <div className="mt-5">
+        <OtherLanguagesPicker
+          value={languages}
+          onChange={setLanguages}
+          motherTongue={motherTongue}
+        />
+      </div>
+    </div>
+  );
+}
+
 /* ------------------------- 3b. Story ------------------------- */
 
 function StoryScreen({
@@ -1751,7 +1812,9 @@ function ResultScreen({
       {verdict !== "red_block" && (
         <div className="mt-6 flex flex-wrap gap-2">
           <Tag>Path: {path?.name ?? "Chosen with care"}</Tag>
-          {form.motherTongue && <Tag>Speaks: {form.motherTongue}</Tag>}
+          {form.motherTongue && (
+            <Tag>Speaks: {[form.motherTongue, ...form.otherLanguages].join(", ")}</Tag>
+          )}
           {(form.city || form.country) && (
             <Tag>From: {[form.city, form.country].filter(Boolean).join(", ")}</Tag>
           )}
@@ -1777,6 +1840,9 @@ function ResultScreen({
             <Detail k="Name" v={`${form.firstName} ${form.lastName}`.trim()} />
             <Detail k="Email" v={form.email} />
             <Detail k="Mother tongue" v={form.motherTongue} />
+            {form.otherLanguages.length > 0 && (
+              <Detail k="Other languages" v={form.otherLanguages.join(", ")} />
+            )}
             <Detail k="City" v={form.city} />
             <Detail k="Country" v={form.country} />
             <Detail k="Visa Path" v={path?.name ?? ""} />
@@ -1899,7 +1965,8 @@ function JourneyScreen({
         </div>
         <h2 className="mt-4 text-[38px] leading-[1.02] text-ink">Your river is open.</h2>
         <p className="mt-3 max-w-md font-mono text-[13px] leading-relaxed text-ink/80">
-          Eight levels in. Here is what opened up, and what is still waiting further down the river.
+          {STEPS.length} levels in. Here is what opened up, and what is still waiting further down
+          the river.
         </p>
         <ul className="mt-5 flex list-none flex-wrap gap-2 p-0" aria-label="Your River Run so far">
           <JourneyChip>+{xp} Energy earned</JourneyChip>

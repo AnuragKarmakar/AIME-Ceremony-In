@@ -194,3 +194,41 @@ export const LANGUAGES: string[] = [
   "Zhuang",
   "Zulu",
 ];
+
+/** The dropdown choice for a language that is not on the list. */
+export const OTHER_LANGUAGE = "Other";
+
+/** Upper bounds, kept in step with the server's limits in submit.functions.ts. */
+export const MAX_LANGUAGE_LENGTH = 100;
+export const MAX_OTHER_LANGUAGES = 20;
+
+const clean = (name: string) => name.replace(/\s+/g, " ").trim();
+
+/** Whether a name is exactly one of the listed languages (ignoring case). */
+export function isListedLanguage(name: string): boolean {
+  const n = clean(name).toLowerCase();
+  return n !== "" && LANGUAGES.some((l) => l.toLowerCase() === n);
+}
+
+/**
+ * Tidies a typed language name: trims it, collapses spaces, and uses the list's
+ * own spelling when the name matches a listed language ("welsh" becomes
+ * "Welsh"), so people who type a language and people who pick it end up with
+ * the same text.
+ */
+export function canonicalLanguage(name: string): string {
+  const n = clean(name).slice(0, MAX_LANGUAGE_LENGTH);
+  return LANGUAGES.find((l) => l.toLowerCase() === n.toLowerCase()) ?? n;
+}
+
+/**
+ * Adds a language to someone's "other languages", ignoring blanks, repeats
+ * (in any capitalisation) and their mother tongue, which is already recorded.
+ */
+export function addOtherLanguage(list: string[], name: string, motherTongue: string): string[] {
+  const lang = canonicalLanguage(name);
+  const key = lang.toLowerCase();
+  if (!lang || key === clean(motherTongue).toLowerCase()) return list;
+  if (list.some((l) => l.toLowerCase() === key) || list.length >= MAX_OTHER_LANGUAGES) return list;
+  return [...list, lang];
+}
