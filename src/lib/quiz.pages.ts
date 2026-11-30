@@ -230,3 +230,40 @@ export const QUIZ_SCREENS: QuizScreenDef[] = buildScreens();
 
 /** Screen index for each page index. */
 export const PAGE_TO_SCREEN: number[] = QUIZ_SCREENS.flatMap((s, si) => s.pageIdxs.map(() => si));
+
+/* ------------------------- Time estimate ------------------------- */
+
+/**
+ * Pace the check-in is designed for. Each question is a short agree or
+ * disagree slider, but participants are asked to stop and reflect on each
+ * one, so we plan for a minute apiece. This is the only place to change it.
+ */
+export const SECONDS_PER_QUESTION = 60;
+
+/** Every question in the check-in, read from the survey data so it follows content changes. */
+export const TOTAL_QUIZ_QUESTIONS = QUIZ_PAGES.reduce((n, p) => n + p.questionCount, 0);
+
+/** Minutes needed for a number of questions at SECONDS_PER_QUESTION, rounded up to whole minutes. */
+export function estimateQuizMinutes(questionCount: number): number {
+  return Math.ceil((Math.max(questionCount, 0) * SECONDS_PER_QUESTION) / 60);
+}
+
+/**
+ * The estimate as a plain language range, from about 10 percent under it up to
+ * the estimate itself: "about 40 to 45 minutes" for 45 questions. Falls back to
+ * a single figure when the range would collapse (very few questions).
+ */
+export function formatQuizMinutesRange(questionCount: number): string {
+  const high = estimateQuizMinutes(questionCount);
+  const low = Math.max(Math.floor(high * 0.9), 1);
+  if (low >= high) return `about ${high} minute${high === 1 ? "" : "s"}`;
+  return `about ${low} to ${high} minutes`;
+}
+
+/** Questions on the given screen and every screen after it, i.e. what is still ahead. */
+export function questionsFromScreen(screenIdx: number): number {
+  return QUIZ_SCREENS.slice(Math.max(screenIdx, 0)).reduce(
+    (n, s) => n + s.pageIdxs.reduce((m, pi) => m + QUIZ_PAGES[pi].questionCount, 0),
+    0,
+  );
+}

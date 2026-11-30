@@ -289,10 +289,13 @@ type SavedProgress = {
   /** Quiz page the applicant was on, and how many pages earned XP. Optional: older saves lack them. */
   quizPage?: number;
   quizPagesDone?: number;
+  /** Whether the check-in intro was passed. Optional: older saves lack it. */
+  quizIntroDone?: boolean;
 };
 
 /** The final step. Reaching River Run means the ceremony has been submitted. */
 const JOURNEY_IDX = STEPS.findIndex((s) => s.key === "journey");
+const QUIZ_IDX = STEPS.findIndex((s) => s.key === "quiz");
 
 /** A saved page number, kept inside [0, max] even if the stored value is stale or corrupt. */
 const toIndex = (v: unknown, max: number) =>
@@ -340,6 +343,13 @@ function loadSavedProgress(): SavedProgress | null {
       evaluation: parsed.evaluation ?? null,
       quizPage: toIndex(parsed.quizPage, QUIZ_PAGES.length - 1),
       quizPagesDone: toIndex(parsed.quizPagesDone, QUIZ_PAGES.length),
+      // A save from before the intro existed that is already in (or past) the
+      // check-in counts as having seen it, so nobody resuming mid-survey is
+      // sent back through the intro.
+      quizIntroDone:
+        typeof parsed.quizIntroDone === "boolean"
+          ? parsed.quizIntroDone
+          : parsed.stepIdx >= QUIZ_IDX,
     };
   } catch {
     return null;
@@ -498,6 +508,8 @@ function CeremonyIn() {
   // same page; quizPagesDone counts pages that have already earned XP.
   const [quizPage, setQuizPage] = useState(0);
   const [quizPagesDone, setQuizPagesDone] = useState(0);
+  // Whether the check-in intro has been passed; saved so a resume skips it.
+  const [quizIntroDone, setQuizIntroDone] = useState(false);
   const xp = stepIdx * 100 + quizPagesDone * XP_PER_QUIZ_PAGE;
 
   const setQuizAnswer = useCallback((id: string, v: number) => {
@@ -535,6 +547,7 @@ function CeremonyIn() {
         evaluation,
         quizPage,
         quizPagesDone,
+        quizIntroDone,
       };
       localStorage.setItem(PROGRESS_STORAGE_KEY, JSON.stringify(payload));
     } catch {
@@ -551,6 +564,7 @@ function CeremonyIn() {
     evaluation,
     quizPage,
     quizPagesDone,
+    quizIntroDone,
   ]);
 
   const resumeProgress = () => {
@@ -559,6 +573,7 @@ function CeremonyIn() {
     setEvaluation(savedProgress.evaluation);
     setQuizPage(savedProgress.quizPage ?? 0);
     setQuizPagesDone(savedProgress.quizPagesDone ?? 0);
+    setQuizIntroDone(savedProgress.quizIntroDone ?? false);
     setDirection("forward");
     setStepIdx(savedProgress.stepIdx);
     setResumeDecided(true);
@@ -875,6 +890,8 @@ function CeremonyIn() {
                 onBack={back}
                 onFinish={next}
                 onPageComplete={completeQuizPage}
+                introDone={quizIntroDone}
+                setIntroDone={setQuizIntroDone}
               />
             )}
             {step === "agreements" && (

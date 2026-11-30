@@ -1,5 +1,5 @@
-import { memo, useState } from "react";
-import { Zap } from "lucide-react";
+import { memo, useState, type ReactNode } from "react";
+import { Clock, Zap } from "lucide-react";
 import { FormNav } from "@/components/FormNav";
 import { SaveNote } from "@/components/SaveNote";
 import type { QuizScale } from "@/lib/quiz.data";
@@ -8,7 +8,11 @@ import {
   QUIZ_PAGES,
   QUIZ_SCREENS,
   QUIZ_THEMES,
+  TOTAL_QUIZ_QUESTIONS,
   XP_PER_QUIZ_PAGE,
+  estimateQuizMinutes,
+  formatQuizMinutesRange,
+  questionsFromScreen,
   type QuizPage,
   type QuizTheme,
 } from "@/lib/quiz.pages";
@@ -16,8 +20,6 @@ import {
 /** Screen holding a page, clamped so a stale saved index can't fall out of range. */
 const screenOf = (pageIdx: number) =>
   PAGE_TO_SCREEN[Math.min(Math.max(pageIdx, 0), QUIZ_PAGES.length - 1)];
-
-const TOTAL_QUESTIONS = QUIZ_PAGES.reduce((n, p) => n + p.questionCount, 0);
 
 /** Badge shown on each theme's reward screen, in theme order. */
 const THEME_BADGES = [
@@ -49,6 +51,8 @@ export function QuizScreen({
   onBack,
   onFinish,
   onPageComplete,
+  introDone,
+  setIntroDone,
 }: {
   answers: Record<string, number>;
   setAnswer: (id: string, value: number) => void;
@@ -60,6 +64,13 @@ export function QuizScreen({
   onFinish: () => void;
   /** Called once per completed screen with its last page index, to award XP for every page up to it. */
   onPageComplete: (pageIdx: number) => void;
+  /**
+   * Whether the participant has moved past the introduction to the first card.
+   * Owned by the parent and saved with progress, so resuming mid-survey never
+   * sends anyone back through the intro.
+   */
+  introDone: boolean;
+  setIntroDone: (done: boolean) => void;
 }) {
   const [direction, setDirection] = useState<"forward" | "back">("forward");
   // Theme whose reward screen is showing, between its last screen and the next theme.
@@ -82,7 +93,10 @@ export function QuizScreen({
       return;
     }
     if (isFirst) {
-      onBack();
+      // The intro sits between the Ceremony and the first card.
+      setIntroDone(false);
+      setDirection("back");
+      scrollTop();
       return;
     }
     setDirection("back");
@@ -116,6 +130,29 @@ export function QuizScreen({
     }
     advanceScreen();
   };
+
+  if (!introDone) {
+    return (
+      <>
+        <div
+          key="intro"
+          className={direction === "forward" ? "animate-step-forward" : "animate-step-back"}
+        >
+          <QuizIntro />
+        </div>
+        <FormNav
+          onBack={onBack}
+          backLabel="Back"
+          onNext={() => {
+            setDirection("forward");
+            setIntroDone(true);
+            scrollTop();
+          }}
+          nextLabel="Continue"
+        />
+      </>
+    );
+  }
 
   if (rewardTheme !== null) {
     return (
@@ -165,17 +202,61 @@ export function QuizScreen({
 
       <div className="mx-auto mt-6 max-w-xl">
         <QuizProgressDots current={screenIdx} />
+        <TimeNote className="mt-4 text-[var(--step-fg-soft)]">
+          {formatMinutesLeft(estimateQuizMinutes(questionsFromScreen(screenIdx)))}
+        </TimeNote>
         <SaveNote className="mt-5 text-[var(--step-fg-soft)]" />
       </div>
 
       <FormNav
         onBack={goPrev}
-        backLabel={isFirst ? "Back to your Ceremony" : "Back"}
+        backLabel="Back"
         onNext={goNext}
         nextLabel={isLast ? "Continue" : "Next"}
         label={`Screen ${screenIdx + 1} of ${QUIZ_SCREENS.length} · +${xpForScreen} Energy`}
       />
     </>
+  );
+}
+
+/**
+ * Shown once before the first card. The two paragraphs are approved copy
+ * (Asana, Becky Davis): keep the wording exactly as written.
+ */
+function QuizIntro() {
+  return (
+    <div className="ceremony-card mx-auto max-w-xl p-7 sm:p-10 min-[900px]:max-w-2xl min-[900px]:p-12">
+      <div className="font-mono text-[11px] tracking-[0.16em] text-secondary uppercase">
+        Relational Check-in
+      </div>
+      <h2 className="mt-2 text-[30px] leading-tight text-ink min-[900px]:text-[36px]">
+        Take a moment to reflect on where you are right now.
+      </h2>
+      <p className="mt-4 text-[15px] leading-relaxed text-ink/80">
+        There are no right or wrong answers. These questions are a chance to share what you think
+        and feel today. Later in your IMAGI-NATION journey, you&apos;ll come back to them and see
+        what has shifted, grown or changed along the way.
+      </p>
+
+      <div className="mt-7 grid gap-2.5 rounded-[18px] bg-primary-soft p-[18px] text-ink/80">
+        <TimeNote>This usually takes {formatQuizMinutesRange(TOTAL_QUIZ_QUESTIONS)}.</TimeNote>
+        <SaveNote />
+      </div>
+    </div>
+  );
+}
+
+/** Time still ahead, counting the questions on the current screen. */
+const formatMinutesLeft = (minutes: number) =>
+  `About ${minutes} minute${minutes === 1 ? "" : "s"} left`;
+
+/** Same one-line shape as SaveNote, with a clock, for time estimates. */
+function TimeNote({ className = "", children }: { className?: string; children: ReactNode }) {
+  return (
+    <p className={`flex items-start gap-2 text-[13px] leading-relaxed ${className}`}>
+      <Clock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+      <span>{children}</span>
+    </p>
   );
 }
 
@@ -307,7 +388,7 @@ function ThemeReward({
       >
         <XpTile label="This theme" value={`+${themePages * XP_PER_QUIZ_PAGE}`} />
         <XpTile label="Total Energy" value={String(totalXp)} />
-        <XpTile label="Answered" value={`${answered}/${TOTAL_QUESTIONS}`} />
+        <XpTile label="Answered" value={`${answered}/${TOTAL_QUIZ_QUESTIONS}`} />
       </ul>
 
       <SaveNote className="mx-auto mt-7 max-w-md justify-center text-left text-[var(--step-fg-soft)]" />
