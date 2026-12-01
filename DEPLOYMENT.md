@@ -164,7 +164,7 @@ To run `manage.py` by hand on the box: `cd /opt/aime-ceremony-cms && set -a && .
 
 ## 7. Airtable schema
 
-Table `tblMBYwYSE42x0rN1` in base `app2XwRGGLogVCYNG` must have these 30 columns, named exactly as listed (case- and space-sensitive — Airtable rejects anything it doesn't recognize with `422 UNKNOWN_FIELD_NAME`):
+Table `tblMBYwYSE42x0rN1` in base `app2XwRGGLogVCYNG` must have these 31 columns, named exactly as listed (case- and space-sensitive — Airtable rejects anything it doesn't recognize with `422 UNKNOWN_FIELD_NAME`):
 
 ```
 Name                  First Name            Last Name
@@ -177,6 +177,7 @@ Being 3 Note          Being 4 Name          Being 4 Note
 Quiz Completed        Quiz Answers          Quiz Answer Count
 Verdict               Headline              Reason
 Can Proceed           Admin Review          Agreements Accepted
+Other Languages
 ```
 
 Only these need a specific field type — everything else can be Single line text / Long text:
@@ -185,6 +186,7 @@ Only these need a specific field type — everything else can be Single line tex
 |---|---|
 | `Has Golden Ticket`, `Quiz Completed`, `Can Proceed`, `Admin Review` | Checkbox |
 | `Quiz Answer Count` | Number (integer) |
+| `Other Languages` | Long text (comma-separated languages spoken besides the mother tongue; only written when the applicant listed some, so it must exist before the "Your languages" step is deployed) |
 | `Agreements Accepted` | Long text (holds JSON: per agreement, the revision shown, a sha256 of the text and the statement ids ticked) |
 | `Submitted At` | Date, with time included (or Single line text if you'd rather skip Airtable's date parsing) |
 

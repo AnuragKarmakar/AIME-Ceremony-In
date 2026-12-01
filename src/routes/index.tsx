@@ -7,6 +7,7 @@ import { submitCeremony } from "@/lib/submit.functions";
 import { verifyGoldenTicket } from "@/lib/golden-ticket.functions";
 import {
   fetchAgreements,
+  fetchCeremonyText,
   fetchVisaPaths,
   type AgreementContent,
   type VisaPathContent,
@@ -18,6 +19,8 @@ import { AgreementsScreen } from "@/components/AgreementsScreen";
 import { SplashScreen } from "@/components/SplashScreen";
 import { XpToast } from "@/components/XpToast";
 import { FormNav } from "@/components/FormNav";
+import { CeremonyTextContext, useCeremonyText } from "@/lib/ceremony-text-context";
+import { fillPlaceholders } from "@/lib/ceremony-text";
 import { SaveNote } from "@/components/SaveNote";
 import { DEFAULT_QUIZ_ANSWERS } from "@/lib/quiz.data";
 import { QUIZ_PAGES, XP_PER_QUIZ_PAGE } from "@/lib/quiz.pages";
@@ -25,6 +28,10 @@ import { ChevronDown, Loader2, Lock, ShieldAlert, ShieldCheck, ShieldQuestion } 
 
 export const Route = createFileRoute("/")({
   component: CeremonyIn,
+  // Screen copy from Wagtail (Ceremony text), fetched with the page so the
+  // server-rendered HTML already has it. Never fails: without the CMS it
+  // returns the built-in copy.
+  loader: () => fetchCeremonyText(),
 });
 
 type StepKey =
@@ -42,14 +49,6 @@ type StepKey =
 // who doesn't pass the reflection evaluation (canProceed === false) never
 // reaches the Relational Check-in survey. Agreements sit after the quiz and
 // before River Run.
-/** What the applicant sees when the identity-step ticket check does not pass. */
-const TICKET_MESSAGES = {
-  invalid:
-    "We couldn't match that Golden Ticket to your first and last name. Check the number and the name you entered, or continue without a ticket.",
-  unavailable:
-    "We couldn't check your Golden Ticket just now. Please try again in a moment, or continue without a ticket.",
-  rate_limited: "Too many attempts. Please wait a few minutes and try again.",
-} as const;
 
 const STEPS: { key: StepKey; label: string }[] = [
   { key: "welcome", label: "Welcome" },
@@ -80,6 +79,34 @@ const STEP_THEME: Record<StepKey, { bg: string; tone: "dark" | "light" }> = {
   agreements: { bg: "#AA2E00", tone: "dark" }, // L7 Commitments
   journey: { bg: "#2D712A", tone: "dark" }, // L5 Mentoring
 };
+
+/** Shows every occurrence of `phrase` in `text` in the given colour. */
+function highlightPhrase(text: string, phrase: string, color: string): React.ReactNode {
+  return text.split(phrase).flatMap((part, i) =>
+    i === 0
+      ? [part]
+      : [
+          <span key={i} style={{ color }}>
+            {phrase}
+          </span>,
+          part,
+        ],
+  );
+}
+
+/** Fills {first_name} with the applicant's first name, set in an accent colour. */
+function withFirstName(template: string, name: string, className: string): React.ReactNode {
+  return template.split("{first_name}").flatMap((part, i) =>
+    i === 0
+      ? [part]
+      : [
+          <span key={i} className={className}>
+            {name}
+          </span>,
+          part,
+        ],
+  );
+}
 
 /** CSS variables for text and accents that sit directly on the step background. */
 function stepThemeVars(step: StepKey): React.CSSProperties {
@@ -225,13 +252,6 @@ const AGREEMENTS_FALLBACK: AgreementContent[] = [
 
 type Being = { name: string; note: string };
 
-const BEING_PLACEHOLDERS = [
-  "e.g. My grandmother Nan",
-  "e.g. A future child not yet born",
-  "e.g. The river near my home",
-  "e.g. Octavia Butler",
-];
-
 type FormState = {
   goldenTicket: string;
   path: PathId | null;
@@ -371,6 +391,13 @@ function CeremonyIn() {
   const [stepIdx, setStepIdx] = useState(0);
   const [direction, setDirection] = useState<"forward" | "back">("forward");
   const step = STEPS[stepIdx].key;
+  const text = Route.useLoaderData();
+  // What the applicant sees when the identity-step ticket check does not pass.
+  const ticketMessages = {
+    invalid: text.ticketInvalid,
+    unavailable: text.ticketUnavailable,
+    rate_limited: text.ticketRateLimited,
+  };
 
   useEffect(() => {
     document.body.style.backgroundColor = STEP_THEME[step].bg;
@@ -694,12 +721,12 @@ function CeremonyIn() {
             },
           });
           if (outcome !== "valid") {
-            setTicketError(TICKET_MESSAGES[outcome]);
+            setTicketError(ticketMessages[outcome]);
             return;
           }
           verifiedTicketKey.current = key;
         } catch {
-          setTicketError(TICKET_MESSAGES.unavailable);
+          setTicketError(ticketMessages.unavailable);
           return;
         } finally {
           setTicketChecking(false);
@@ -792,140 +819,150 @@ function CeremonyIn() {
   const pathName = paths.find((p) => p.id === form.path)?.name ?? null;
 
   return (
-    <div className="step-theme" style={stepThemeVars(step)}>
-      <SplashScreen />
-      <div aria-hidden="true" className="fixed inset-0" style={{ background: "var(--step-bg)" }} />
-      <XpToast show={showXpToast} amount={xpToastAmount} />
-      <main
-        className={`relative z-[1] mx-auto flex min-h-dvh flex-col px-5 py-[52px] pb-[90px] ${
-          step === "quiz" ? "max-w-3xl min-[900px]:max-w-6xl" : "max-w-3xl"
-        }`}
-      >
-        <CeremonyHeader
-          onHome={() => goTo("welcome")}
-          name={showIdentityBadge ? fullName : null}
-          pathName={showIdentityBadge ? pathName : null}
-          stepIdx={stepIdx}
-          totalSteps={STEPS.length}
-          xp={xp}
-          stepLabel={STEPS[stepIdx].label}
-          identityDone={stepIdx > identityIdx}
-          storyDone={stepIdx > storyIdx}
-          checkinDone={stepIdx > quizIdx}
-          agreementsDone={stepIdx > agreementsIdx}
+    <CeremonyTextContext.Provider value={text}>
+      <div className="step-theme" style={stepThemeVars(step)}>
+        <SplashScreen />
+        <div
+          aria-hidden="true"
+          className="fixed inset-0"
+          style={{ background: "var(--step-bg)" }}
         />
-
-        <section className="mt-8 flex-1 overflow-x-clip">
-          <div
-            key={stepIdx}
-            className={direction === "forward" ? "animate-step-forward" : "animate-step-back"}
-          >
-            {step === "welcome" && (
-              <WelcomeScreen
-                golden={form.goldenTicket}
-                setGolden={(v) => setField("goldenTicket", v)}
-                onBegin={next}
-                resumeAvailable={Boolean(savedProgress) && !resumeDecided}
-                resumeStepLabel={savedProgress ? STEPS[savedProgress.stepIdx].label : ""}
-                resumeLevel={savedProgress ? savedProgress.stepIdx + 1 : 0}
-                totalLevels={STEPS.length}
-                onResume={resumeProgress}
-                onDiscard={discardProgress}
-              />
-            )}
-            {step === "path" && (
-              <PathScreen
-                paths={paths}
-                selected={form.path}
-                onSelect={(p) => setField("path", p)}
-              />
-            )}
-            {step === "identity" && (
-              <IdentityScreen
-                form={form}
-                setField={setField}
-                ticketError={ticketError}
-                onRemoveTicket={() => setField("goldenTicket", "")}
-              />
-            )}
-            {step === "languages" && (
-              <OtherLanguagesScreen
-                motherTongue={form.motherTongue}
-                languages={form.otherLanguages}
-                setLanguages={(next) => setField("otherLanguages", next)}
-              />
-            )}
-            {step === "story" && (
-              <StoryScreen
-                story={form.story}
-                setStory={(v) => setField("story", v)}
-                beings={form.beings}
-                setBeing={(i, patch) =>
-                  setForm((f) => {
-                    const next = [...f.beings] as FormState["beings"];
-                    next[i] = { ...next[i], ...patch };
-                    return { ...f, beings: next };
-                  })
-                }
-                evaluating={evaluating}
-                error={evalError}
-                onSkipEvaluation={skipEvaluation}
-              />
-            )}
-            {step === "result" && (
-              <ResultScreen paths={paths} form={form} evaluation={evaluation} />
-            )}
-            {step === "quiz" && (
-              <QuizScreen
-                answers={form.quizAnswers}
-                setAnswer={setQuizAnswer}
-                pageIdx={quizPage}
-                setPageIdx={setQuizPage}
-                totalXp={xp}
-                onBack={back}
-                onFinish={next}
-                onPageComplete={completeQuizPage}
-              />
-            )}
-            {step === "agreements" && (
-              <AgreementsScreen
-                agreements={agreements}
-                accepted={form.agreementsAccepted}
-                setAccepted={setAgreementAccepted}
-                answers={form.agreementAnswers}
-                setAnswer={setAgreementAnswer}
-                onBack={back}
-                onFinish={next}
-              />
-            )}
-            {step === "journey" && (
-              <JourneyScreen
-                form={form}
-                xp={xp}
-                submitFailed={submitFailed}
-                submitBusy={submitBusy}
-                onRetry={completeCeremony}
-              />
-            )}
-          </div>
-        </section>
-
-        {step !== "welcome" && step !== "quiz" && step !== "agreements" && (
-          <FormNav
-            onBack={back}
-            onNext={next}
-            canAdvance={canAdvance}
-            busy={evaluating}
-            nextLabel={
-              evaluating ? "Reading your words..." : step === "story" ? "See your Ceremony" : "Next"
-            }
-            status={blockedReason || undefined}
-            label={pathName ?? undefined}
-            done={stepIdx === STEPS.length - 1 ? "Welcome to the river." : undefined}
+        <XpToast show={showXpToast} amount={xpToastAmount} />
+        <main
+          className={`relative z-[1] mx-auto flex min-h-dvh flex-col px-5 py-[52px] pb-[90px] ${
+            step === "quiz" ? "max-w-3xl min-[900px]:max-w-6xl" : "max-w-3xl"
+          }`}
+        >
+          <CeremonyHeader
+            onHome={() => goTo("welcome")}
+            name={showIdentityBadge ? fullName : null}
+            pathName={showIdentityBadge ? pathName : null}
+            stepIdx={stepIdx}
+            totalSteps={STEPS.length}
+            xp={xp}
+            stepLabel={STEPS[stepIdx].label}
+            identityDone={stepIdx > identityIdx}
+            storyDone={stepIdx > storyIdx}
+            checkinDone={stepIdx > quizIdx}
+            agreementsDone={stepIdx > agreementsIdx}
           />
-        )}
-      </main>
-    </div>
+
+          <section className="mt-8 flex-1 overflow-x-clip">
+            <div
+              key={stepIdx}
+              className={direction === "forward" ? "animate-step-forward" : "animate-step-back"}
+            >
+              {step === "welcome" && (
+                <WelcomeScreen
+                  golden={form.goldenTicket}
+                  setGolden={(v) => setField("goldenTicket", v)}
+                  onBegin={next}
+                  resumeAvailable={Boolean(savedProgress) && !resumeDecided}
+                  resumeStepLabel={savedProgress ? STEPS[savedProgress.stepIdx].label : ""}
+                  resumeLevel={savedProgress ? savedProgress.stepIdx + 1 : 0}
+                  totalLevels={STEPS.length}
+                  onResume={resumeProgress}
+                  onDiscard={discardProgress}
+                />
+              )}
+              {step === "path" && (
+                <PathScreen
+                  paths={paths}
+                  selected={form.path}
+                  onSelect={(p) => setField("path", p)}
+                />
+              )}
+              {step === "identity" && (
+                <IdentityScreen
+                  form={form}
+                  setField={setField}
+                  ticketError={ticketError}
+                  onRemoveTicket={() => setField("goldenTicket", "")}
+                />
+              )}
+              {step === "languages" && (
+                <OtherLanguagesScreen
+                  motherTongue={form.motherTongue}
+                  languages={form.otherLanguages}
+                  setLanguages={(next) => setField("otherLanguages", next)}
+                />
+              )}
+              {step === "story" && (
+                <StoryScreen
+                  story={form.story}
+                  setStory={(v) => setField("story", v)}
+                  beings={form.beings}
+                  setBeing={(i, patch) =>
+                    setForm((f) => {
+                      const next = [...f.beings] as FormState["beings"];
+                      next[i] = { ...next[i], ...patch };
+                      return { ...f, beings: next };
+                    })
+                  }
+                  evaluating={evaluating}
+                  error={evalError}
+                  onSkipEvaluation={skipEvaluation}
+                />
+              )}
+              {step === "result" && (
+                <ResultScreen paths={paths} form={form} evaluation={evaluation} />
+              )}
+              {step === "quiz" && (
+                <QuizScreen
+                  answers={form.quizAnswers}
+                  setAnswer={setQuizAnswer}
+                  pageIdx={quizPage}
+                  setPageIdx={setQuizPage}
+                  totalXp={xp}
+                  onBack={back}
+                  onFinish={next}
+                  onPageComplete={completeQuizPage}
+                />
+              )}
+              {step === "agreements" && (
+                <AgreementsScreen
+                  agreements={agreements}
+                  accepted={form.agreementsAccepted}
+                  setAccepted={setAgreementAccepted}
+                  answers={form.agreementAnswers}
+                  setAnswer={setAgreementAnswer}
+                  onBack={back}
+                  onFinish={next}
+                />
+              )}
+              {step === "journey" && (
+                <JourneyScreen
+                  form={form}
+                  xp={xp}
+                  submitFailed={submitFailed}
+                  submitBusy={submitBusy}
+                  onRetry={completeCeremony}
+                />
+              )}
+            </div>
+          </section>
+
+          {step !== "welcome" && step !== "quiz" && step !== "agreements" && (
+            <FormNav
+              onBack={back}
+              onNext={next}
+              canAdvance={canAdvance}
+              busy={evaluating}
+              nextLabel={
+                evaluating
+                  ? "Reading your words..."
+                  : step === "story"
+                    ? "See your Ceremony"
+                    : "Next"
+              }
+              status={blockedReason || undefined}
+              label={pathName ?? undefined}
+              done={stepIdx === STEPS.length - 1 ? "Welcome to the river." : undefined}
+            />
+          )}
+        </main>
+      </div>
+    </CeremonyTextContext.Provider>
   );
 }
 
@@ -1097,20 +1134,18 @@ function WelcomeScreen({
   onDiscard: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const text = useCeremonyText();
   // Starting fresh throws away saved answers, so it asks once before doing it.
   const [confirmingFresh, setConfirmingFresh] = useState(false);
   return (
     <div className="ceremony-card mx-auto max-w-xl p-8 sm:p-11">
       <div className="inline-flex items-center gap-2 rounded-full border-[1.5px] border-ink px-3.5 py-1.5 font-mono text-[10px] tracking-[0.1em] text-ink uppercase">
-        <span aria-hidden="true">✦</span> You are welcome here
+        <span aria-hidden="true">✦</span> {text.welcomeEyebrow}
       </div>
       <h1 className="mt-5 text-[46px] leading-[0.98] text-ink">
-        Step into the <span style={{ color: STEP_THEME.welcome.bg }}>Ceremony-In</span>.
+        {highlightPhrase(text.welcomeTitle, "Ceremony-In", STEP_THEME.welcome.bg)}
       </h1>
-      <p className="mt-4 max-w-md text-base leading-relaxed text-ink/65">
-        This is where you meet the movement. A few gentle questions, a story you bring with you, and
-        a path chosen with care. No forms that feel like forms.
-      </p>
+      <p className="mt-4 max-w-md text-base leading-relaxed text-ink/65">{text.welcomeIntro}</p>
 
       {resumeAvailable ? (
         // Saved progress was found. Continuing is the main action and "Begin"
@@ -1180,7 +1215,7 @@ function WelcomeScreen({
               onClick={onBegin}
               className="cer-cta inline-flex items-center gap-2 rounded-full bg-primary px-[30px] py-4 text-[15px] font-bold text-primary-foreground"
             >
-              Begin Ceremony-In →
+              {text.welcomeBeginLabel} →
             </button>
             <button
               onClick={() => setOpen((o) => !o)}
@@ -1188,7 +1223,7 @@ function WelcomeScreen({
               aria-controls="golden-ticket-panel"
               className="inline-flex items-center gap-2 rounded-full border-[1.5px] border-ink px-[22px] py-3.5 text-sm font-semibold text-ink transition hover:bg-primary-soft"
             >
-              <span aria-hidden="true">🎫</span> I have a Golden Ticket
+              <span aria-hidden="true">🎫</span> {text.goldenTicketToggleLabel}
               <ChevronDown className={`h-4 w-4 transition ${open ? "rotate-180" : ""}`} />
             </button>
           </div>
@@ -1213,9 +1248,7 @@ function WelcomeScreen({
                 />
               </label>
               <p id="golden-ticket-help" className="mt-2 text-xs text-ink/70">
-                Optional. Enter the number on your ticket. We check it against the first and last
-                name you give next. A Golden Ticket unlocks mentor invitations and early stages on
-                the River Run.
+                {text.goldenTicketHelp}
               </p>
             </div>
           )}
@@ -1463,12 +1496,13 @@ function IdentityScreen({
   ticketError: string | null;
   onRemoveTicket: () => void;
 }) {
+  const text = useCeremonyText();
   return (
     <div className="ceremony-card mx-auto max-w-xl p-7 sm:p-10">
       <SectionHeader
-        eyebrow="A few gentle details"
-        title="Tell us who is arriving."
-        subtitle="Just the basics. Your story comes next. Fields marked with an asterisk are required."
+        eyebrow={text.identityEyebrow}
+        title={text.identityTitle}
+        subtitle={text.identitySubtitle}
       />
       <div className="mt-5 grid gap-4 sm:grid-cols-2">
         <Field label="First name" required>
@@ -1556,12 +1590,15 @@ function OtherLanguagesScreen({
   languages: string[];
   setLanguages: (next: string[]) => void;
 }) {
+  const text = useCeremonyText();
   return (
     <div className="ceremony-card mx-auto max-w-xl p-7 sm:p-10">
       <SectionHeader
-        eyebrow="Your languages"
-        title="What other languages do you speak?"
-        subtitle={`Besides ${motherTongue || "your mother tongue"}. Add as many as you like, or none at all. This page is optional.`}
+        eyebrow={text.languagesEyebrow}
+        title={text.languagesTitle}
+        subtitle={fillPlaceholders(text.languagesSubtitle, {
+          mother_tongue: motherTongue || "your mother tongue",
+        })}
       />
       <div className="mt-5">
         <OtherLanguagesPicker
@@ -1593,13 +1630,20 @@ function StoryScreen({
   error: string | null;
   onSkipEvaluation: () => void;
 }) {
+  const text = useCeremonyText();
+  const beingPlaceholders = [
+    text.beingPlaceholder1,
+    text.beingPlaceholder2,
+    text.beingPlaceholder3,
+    text.beingPlaceholder4,
+  ];
   const namedCount = beings.filter((b) => b.name.trim().length > 0).length;
   return (
     <div className="ceremony-card mx-auto max-w-xl p-7 sm:p-10">
       <SectionHeader
-        eyebrow="Your reflection"
-        title="What brought you to the river?"
-        subtitle="A paragraph is plenty. Write like you are talking to a mentor."
+        eyebrow={text.storyEyebrow}
+        title={text.storyTitle}
+        subtitle={text.storySubtitle}
       />
 
       <div className="mt-[18px]">
@@ -1607,14 +1651,14 @@ function StoryScreen({
           value={story}
           onChange={(e) => setStory(e.target.value)}
           rows={7}
-          placeholder="I keep noticing that..."
+          placeholder={text.storyPlaceholder}
           disabled={evaluating}
-          aria-label="What brought you to the river?"
+          aria-label={text.storyTitle}
           aria-describedby="story-help"
           className="min-h-[160px] w-full resize-y rounded-[18px] border-[1.5px] border-ink/25 bg-white p-4 text-[15px] leading-relaxed text-ink outline-none transition focus:border-primary focus:ring-[3px] focus:ring-primary/25 disabled:opacity-60"
         />
         <div id="story-help" className="mt-2 flex justify-between gap-3 text-xs text-ink/70">
-          <span>Written from the heart, not for the algorithm. At least 10 characters.</span>
+          <span>{text.storyHelp}</span>
           <span aria-live="polite">{story.trim().length} characters</span>
         </div>
 
@@ -1622,15 +1666,10 @@ function StoryScreen({
           <div className="flex items-start justify-between gap-3">
             <div>
               <div className="font-mono text-[10px] tracking-[0.12em] text-secondary uppercase">
-                A relational welcome
+                {text.beingsEyebrow}
               </div>
-              <h3 className="mt-1.5 text-[21px] leading-snug text-ink">
-                Name four beings you bring with you.
-              </h3>
-              <p className="mt-2 text-[13px] leading-relaxed text-ink/60">
-                Not yourself. Four others whose presence walks beside you into Imagination — past,
-                present or future, human or more than human.
-              </p>
+              <h3 className="mt-1.5 text-[21px] leading-snug text-ink">{text.beingsTitle}</h3>
+              <p className="mt-2 text-[13px] leading-relaxed text-ink/60">{text.beingsIntro}</p>
             </div>
             <div
               aria-live="polite"
@@ -1657,7 +1696,7 @@ function StoryScreen({
                   <input
                     value={b.name}
                     onChange={(e) => setBeing(i, { name: e.target.value })}
-                    placeholder={BEING_PLACEHOLDERS[i]}
+                    placeholder={beingPlaceholders[i]}
                     disabled={evaluating}
                     aria-label={`Being ${i + 1} of 4: name`}
                     className="flex-1 rounded-[10px] border border-ink/20 bg-white px-3 py-2 text-[13px] text-ink outline-none disabled:opacity-60"
@@ -1666,7 +1705,7 @@ function StoryScreen({
                 <input
                   value={b.note}
                   onChange={(e) => setBeing(i, { note: e.target.value })}
-                  placeholder="Why they walk with you"
+                  placeholder={text.beingNotePlaceholder}
                   disabled={evaluating}
                   aria-label={`Being ${i + 1} of 4: why they walk with you (optional)`}
                   className="mt-2 w-full border-none bg-transparent px-3 py-1 text-xs text-ink/80 outline-none disabled:opacity-60"
@@ -1724,73 +1763,52 @@ function ResultScreen({
 
   const verdict = evaluation?.verdict ?? "yellow";
 
+  const text = useCeremonyText();
+  const golden = Boolean(form.goldenTicket.trim());
+
+  // Copy comes from Ceremony text; the AI's own feedback, when there is
+  // some, takes the place of the fallback message.
   const theme =
     verdict === "green"
       ? {
           Icon: ShieldCheck,
-          badge: "You are in",
+          badge: text.verdictGreenBadge,
           badgeCx: "bg-[oklch(0.88_0.1_155)] text-[oklch(0.3_0.1_155)]",
           ring: "border-[oklch(0.7_0.14_155)]",
-          title: (
-            <>
-              Welcome, <span className="text-primary">{first}</span>. The river makes room for you.
-            </>
-          ),
-          body:
-            evaluation?.reason ??
-            "Your Ceremony-In is complete. A mentor will meet you at the first bend of the River Run.",
+          title: withFirstName(text.verdictGreenTitle, first, "text-primary"),
+          body: evaluation?.reason ?? text.verdictGreenMessage,
         }
       : verdict === "yellow"
         ? {
             Icon: ShieldQuestion,
-            badge: form.goldenTicket.trim() ? "Approved · Golden Ticket" : "Held with care",
+            badge: golden ? text.verdictGoldenTicketBadge : text.verdictYellowBadge,
             badgeCx: "bg-[oklch(0.9_0.08_90)] text-[oklch(0.4_0.1_60)]",
             ring: "border-gold",
-            title: form.goldenTicket.trim() ? (
-              <>
-                Welcome, <span className="text-primary">{first}</span>. Your Golden Ticket opens the
-                way.
-              </>
-            ) : (
-              <>
-                Thank you, <span className="text-primary">{first}</span>. A human wants to meet you
-                first.
-              </>
+            title: withFirstName(
+              golden ? text.verdictGoldenTicketTitle : text.verdictYellowTitle,
+              first,
+              "text-primary",
             ),
             body:
               evaluation?.reason ??
-              "Your reflection is thoughtful, and a mentor will read it with their own eyes before you continue down the river.",
+              (golden ? text.verdictGoldenTicketMessage : text.verdictYellowMessage),
           }
         : verdict === "red_flag"
           ? {
               Icon: ShieldAlert,
-              badge: "Flagged for review",
+              badge: text.verdictRedFlagBadge,
               badgeCx: "bg-[oklch(0.9_0.06_30)] text-[oklch(0.45_0.15_25)]",
               ring: "border-[oklch(0.65_0.18_30)]",
-              title: (
-                <>
-                  Thank you, <span className="text-primary">{first}</span>. Your reflection has been
-                  flagged for review.
-                </>
-              ),
-              body:
-                evaluation?.reason ??
-                "You wrote something, and you can continue down the river. An admin will read your reflection because it did not fully meet the ceremony criteria.",
+              title: withFirstName(text.verdictRedFlagTitle, first, "text-primary"),
+              body: evaluation?.reason ?? text.verdictRedFlagMessage,
             }
           : {
               Icon: ShieldAlert,
-              badge: "Please try again",
+              badge: text.verdictRedBlockBadge,
               badgeCx: "bg-destructive/15 text-destructive",
               ring: "border-destructive/40",
-              title: (
-                <>
-                  Thank you for arriving, <span className="text-destructive">{first}</span>. Your
-                  reflection is not ready yet.
-                </>
-              ),
-              body:
-                evaluation?.reason ??
-                "Your reflection did not show meaningful engagement with this ceremony. Please go back and share a few honest sentences before continuing.",
+              title: withFirstName(text.verdictRedBlockTitle, first, "text-destructive"),
+              body: evaluation?.reason ?? text.verdictRedBlockMessage,
             };
 
   const Icon = theme.Icon;
@@ -1889,35 +1907,18 @@ function JourneyScreen({
   onRetry: () => Promise<void>;
 }) {
   const hasGolden = !!form.goldenTicket.trim();
-  // Stage names and notes are draft copy.
-  const stages = [
-    { title: "Ceremony-In", note: "You arrived with a story.", state: "done" as const },
-    {
-      title: "Meet your Mentor",
-      note: "A first conversation at the river bend.",
-      state: "unlocked" as const,
-    },
-    {
-      title: "Cohort Circle",
-      note: "You gather with 6 to 8 fellow travellers.",
-      state: hasGolden ? ("unlocked" as const) : ("locked" as const),
-    },
-    {
-      title: "First Ripple Project",
-      note: "A small act of imagination in your city.",
-      state: "locked" as const,
-    },
-    {
-      title: "River Council",
-      note: "You mentor someone through their Ceremony-In.",
-      state: "locked" as const,
-    },
-    {
-      title: "Custodian",
-      note: "You carry the river forward for the next 100 years.",
-      state: "locked" as const,
-    },
-  ];
+  const text = useCeremonyText();
+  // Stages, their order and who each is open to come from Ceremony text.
+  const stages = text.riverRunStages.map((s) => ({
+    title: s.title,
+    note: s.note,
+    state:
+      s.unlock === "done"
+        ? ("done" as const)
+        : s.unlock === "open" || (s.unlock === "golden_ticket" && hasGolden)
+          ? ("unlocked" as const)
+          : ("locked" as const),
+  }));
   const openCount = stages.filter((s) => s.state !== "locked").length;
   const waitingCount = stages.length - openCount;
   const confetti = [
@@ -1961,12 +1962,11 @@ function JourneyScreen({
           className="absolute -top-6 right-6 w-[72px] rotate-6 drop-shadow-[0_12px_20px_oklch(0.1_0.05_300_/_0.4)]"
         />
         <div className="inline-flex rounded-full border-[1.5px] border-ink/70 px-3.5 py-1 font-mono text-[10px] tracking-[0.14em] text-ink/80 uppercase">
-          Unlocked
+          {text.riverRunBadge}
         </div>
-        <h2 className="mt-4 text-[38px] leading-[1.02] text-ink">Your river is open.</h2>
+        <h2 className="mt-4 text-[38px] leading-[1.02] text-ink">{text.riverRunTitle}</h2>
         <p className="mt-3 max-w-md font-mono text-[13px] leading-relaxed text-ink/80">
-          {STEPS.length} levels in. Here is what opened up, and what is still waiting further down
-          the river.
+          {fillPlaceholders(text.riverRunIntro, { steps: String(STEPS.length) })}
         </p>
         <ul className="mt-5 flex list-none flex-wrap gap-2 p-0" aria-label="Your River Run so far">
           <JourneyChip>+{xp} Energy earned</JourneyChip>
@@ -1992,15 +1992,15 @@ function JourneyScreen({
       </div>
 
       <div className="mx-auto mt-8 max-w-xl font-mono text-[11px] tracking-[0.16em] text-[var(--step-label)] uppercase">
-        Your next steps down the river
+        {text.riverRunListHeading}
       </div>
       <ol aria-label="River Run stages" className="mx-auto mt-3 grid max-w-xl list-none gap-3 p-0">
-        {stages.map((s) => {
+        {stages.map((s, i) => {
           const done = s.state === "done";
           const unlocked = s.state === "unlocked";
           return (
             <li
-              key={s.title}
+              key={`${i}-${s.title}`}
               className="rounded-[20px] bg-cream p-5 transition-transform hover:translate-x-[3px]"
               style={{ opacity: done || unlocked ? 1 : 0.72 }}
             >
@@ -2027,7 +2027,7 @@ function JourneyScreen({
                   aria-label={`Begin the ${s.title} stage`}
                   className="mt-3 rounded-full bg-ink px-4 py-2 font-mono text-[11px] font-bold tracking-[0.12em] text-cream uppercase transition-transform hover:scale-105 active:scale-95"
                 >
-                  Begin this stage →
+                  {text.riverRunBeginLabel} →
                 </button>
               )}
             </li>

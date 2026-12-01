@@ -2,6 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { checkGoldenTicket } from "./golden-ticket.server";
 import { buildAgreementRecords, type AgreementRecord } from "./agreements-consent.server";
+import { visaPathName } from "./wagtail.functions";
 
 /** Visa path ids accepted by the wizard. */
 const VALID_PATHS = ["joy-corp", "presidents", "schools", "systems", "iksl"] as const;
@@ -99,7 +100,10 @@ const InputSchema = z.object({
 
 export type SubmitResult = { id: string };
 
-/** Human-readable labels for the five visa paths, as shown in the wizard. */
+/**
+ * Built-in names for the five visa paths, used only when the CMS has no
+ * published name (the name applicants see comes from Wagtail).
+ */
 const PATH_LABELS: Record<string, string> = {
   "joy-corp": "Joy Corp",
   presidents: "IMAGI-NATION Presidents",
@@ -122,6 +126,7 @@ function toAirtableFields(
   submittedAt: Date,
   goldenTicketVerified: boolean,
   agreementRecords: AgreementRecord[] | null,
+  pathName: string | null,
 ): Record<string, unknown> {
   const firstName = clean(data.firstName);
   const lastName = clean(data.lastName);
@@ -139,7 +144,8 @@ function toAirtableFields(
     Country: clean(data.country),
     Story: clean(data.story),
     "Path Id": pathId,
-    Path: PATH_LABELS[pathId] ?? pathId,
+    // The name as currently published in Wagtail, so Airtable matches what applicants see.
+    Path: pathName ?? PATH_LABELS[pathId] ?? pathId,
     "Golden Ticket": clean(data.goldenTicket),
     // The number as typed is kept for reference; this flag is only true when it
     // was verified against the Tickets table for this applicant's name.
@@ -289,7 +295,14 @@ export const submitCeremony = createServerFn({ method: "POST" })
     const agreementRecords = data.agreements?.length
       ? await buildAgreementRecords(data.agreements)
       : null;
-    const fields = toAirtableFields(data, new Date(), goldenTicketVerified, agreementRecords);
+    const pathName = await visaPathName(data.path);
+    const fields = toAirtableFields(
+      data,
+      new Date(),
+      goldenTicketVerified,
+      agreementRecords,
+      pathName,
+    );
     const id = await createAirtableRecord(fields);
     return { id };
   });

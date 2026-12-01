@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
+import { mergeCeremonyText } from "./ceremony-text";
 
 const VisaPathContentSchema = z.object({
   slug: z.string(),
@@ -78,25 +79,42 @@ const AgreementContentSchema = z
 
 export type AgreementContent = z.infer<typeof AgreementContentSchema>;
 
-// Generic helper: GET a Wagtail API v2 listing endpoint and validate its
-// `items` against the given schema. Returns null whenever the CMS isn't
-// configured or can't be reached, so callers can fall back to hardcoded
-// content and the app keeps working even if Wagtail is down, unset, or
-// mid-migration.
+/** A slow CMS must not hold up the page: after this, the built-in copy is used. */
+const CMS_TIMEOUT_MS = 4000;
+
+// GET a path on the Wagtail API and return the parsed JSON. Returns null
+// whenever the CMS isn't configured, can't be reached, is too slow or answers
+// with an error, so callers can fall back to built-in content and the app keeps
+// working even if Wagtail is down, unset, or mid-migration. A 404 is expected
+// for some lookups and is not logged.
+async function fetchWagtailJson(path: string): Promise<unknown> {
+  const base = process.env.WAGTAIL_API_URL;
+  if (!base) return null;
+  try {
+    const res = await fetch(`${base.replace(/\/$/, "")}/api/v2/${path}`, {
+      signal: AbortSignal.timeout(CMS_TIMEOUT_MS),
+    });
+    if (!res.ok) {
+      if (res.status !== 404) console.error(`Wagtail ${path} request failed: ${res.status}`);
+      return null;
+    }
+    return await res.json();
+  } catch (e) {
+    console.error(`Failed to fetch ${path} from Wagtail:`, e);
+    return null;
+  }
+}
+
+// GET a Wagtail API v2 listing endpoint and validate its `items` against the
+// given schema; null when the CMS can't be used (see fetchWagtailJson).
 async function fetchWagtailListing<S extends z.ZodTypeAny>(
   endpoint: string,
   schema: S,
 ): Promise<z.infer<S>[] | null> {
-  const base = process.env.WAGTAIL_API_URL;
-  if (!base) return null;
-
+  const data = await fetchWagtailJson(`${endpoint}/`);
+  if (!data) return null;
   try {
-    const res = await fetch(`${base.replace(/\/$/, "")}/api/v2/${endpoint}/`);
-    if (!res.ok) {
-      console.error(`Wagtail ${endpoint} request failed: ${res.status}`);
-      return null;
-    }
-    const json = (await res.json()) as { items?: unknown[] };
+    const json = data as { items?: unknown[] };
     const parsed = z.array(schema).safeParse(json.items ?? []);
     if (!parsed.success) {
       console.error(`Wagtail ${endpoint} response did not match expected shape:`, parsed.error);
@@ -112,9 +130,17 @@ async function fetchWagtailListing<S extends z.ZodTypeAny>(
 // Fetches editable Visa Path copy (name/tagline/description/order) from the
 // Wagtail CMS. Icon and color stay hardcoded in the frontend — see PATHS in
 // routes/index.tsx — since those are presentation, not editable content.
-export const fetchVisaPaths = createServerFn({ method: "GET" }).handler(() =>
-  fetchWagtailListing("visapaths", VisaPathContentSchema),
-);
+export function loadVisaPaths() {
+  return fetchWagtailListing("visapaths", VisaPathContentSchema);
+}
+
+export const fetchVisaPaths = createServerFn({ method: "GET" }).handler(() => loadVisaPaths());
+
+/** The published name of a Visa Path, as applicants see it; null if the CMS has none. */
+export async function visaPathName(slug: string): Promise<string | null> {
+  const paths = await loadVisaPaths();
+  return paths?.find((p) => p.slug === slug)?.name.trim() || null;
+}
 
 /** Server-side loader, also used by submitCeremony to verify what was accepted. */
 export function loadAgreements() {
@@ -123,3 +149,30 @@ export function loadAgreements() {
 
 // Fetches the agreement pages shown after the quiz, before River Run.
 export const fetchAgreements = createServerFn({ method: "GET" }).handler(() => loadAgreements());
+
+/**
+ * An agreement exactly as it was in one published version (see the CMS's
+ * /api/v2/agreement-revisions/ endpoint). Null for drafts, unknown versions,
+ * or when the CMS can't be reached.
+ */
+export async function loadAgreementRevision(revisionId: number): Promise<AgreementContent | null> {
+  const data = await fetchWagtailJson(`agreement-revisions/${revisionId}/`);
+  const parsed = AgreementContentSchema.safeParse(data);
+  return parsed.success ? parsed.data : null;
+}
+
+/**
+ * The screen copy AIME edits in Wagtail, laid over the built-in defaults.
+ * Never fails: with no CMS it returns the defaults.
+ */
+export async function loadCeremonyText() {
+  const data = (await fetchWagtailJson("ceremonytext/")) as { items?: unknown[] } | null;
+  const item = data?.items?.[0];
+  return mergeCeremonyText(
+    item && typeof item === "object" ? (item as Record<string, unknown>) : null,
+  );
+}
+
+export const fetchCeremonyText = createServerFn({ method: "GET" }).handler(() =>
+  loadCeremonyText(),
+);
