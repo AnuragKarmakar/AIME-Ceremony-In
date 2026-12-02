@@ -113,6 +113,8 @@ type PathId = "joy-corp" | "presidents" | "schools" | "systems" | "iksl";
 const PATHS: {
   id: PathId;
   name: string;
+  /** Optional longer title shown under the carousel; the card keeps `name`. */
+  fullName?: string;
   tagline: string;
   description: string;
   mono: string;
@@ -122,8 +124,9 @@ const PATHS: {
   {
     id: "joy-corp",
     name: "Joy Corp",
+    fullName: "Just Organizations and You Corp",
     tagline: "For organisations rewriting how business feels",
-    description: "Companies redesigning around relational value, mentoring and joy.",
+    description: "For businesses, organizations, and companies focused on joy, nature, mentoring, peace, IMAGI-NATION, and systems-change at an institutional level.",
     mono: "JC",
     swatch: "oklch(0.70 0.14 45)",
     banner: "/design/path-joy-corp.png",
@@ -132,7 +135,7 @@ const PATHS: {
     id: "presidents",
     name: "IMAGI-NATION Presidents",
     tagline: "For young leaders imagining new nations",
-    description: "Young people age 13 to 18 leading unreasonable, world changing projects.",
+    description: "For young people ages 12–30 driving change in schools and communities through leadership, advocacy, and community action projects.",
     mono: "IP",
     swatch: "oklch(0.82 0.14 88)",
     banner: "/design/path-presidents.png",
@@ -141,7 +144,7 @@ const PATHS: {
     id: "schools",
     name: "IMAGI-NATION Schools",
     tagline: "For classrooms that mentor forward",
-    description: "Schools weaving imagination and mentoring into how learning happens.",
+    description: "For teachers, schools, and educator ecosystems creating supportive environments for young people and IMAGI-NATION Presidents.",
     mono: "IS",
     swatch: "oklch(0.70 0.11 190)",
     banner: "/design/path-schools.png",
@@ -150,7 +153,7 @@ const PATHS: {
     id: "systems",
     name: "Systems Change Citizens",
     tagline: "For everyday change makers",
-    description: "Citizens learning to shift the systems around them through mentoring.",
+    description: "For adults and everyday individuals interested in climate, social justice, diversity and inclusion, and other systems-change projects.",
     mono: "SC",
     swatch: "oklch(0.60 0.12 230)",
     banner: "/design/path-systems.png",
@@ -159,7 +162,7 @@ const PATHS: {
     id: "iksl",
     name: "Indigenous Knowledge Systems Labs",
     tagline: "For custodians of ancient future thinking",
-    description: "Labs centering Indigenous knowledge as design for the next 100 years.",
+    description: "For Indigenous groups and communities building pathways for Indigenous knowledge to be valued, recognized, and exchanged within larger systems. As an IKSL Action Visa Holder, you are invited to contribute to the development pathway of 1000 Indigenous Knowledge Systems Labs, informing systems design globally by the death date of IMAGI-NATION.",
     mono: "IK",
     swatch: "oklch(0.58 0.17 30)",
     banner: "/design/path-iksl.png",
@@ -226,10 +229,23 @@ const AGREEMENTS_FALLBACK: AgreementContent[] = [
 type Being = { name: string; note: string };
 
 const BEING_PLACEHOLDERS = [
-  "e.g. My grandmother Nan",
-  "e.g. A future child not yet born",
+  "e.g. My grandmother Nan, or the old river red gum",
   "e.g. The river near my home",
-  "e.g. Octavia Butler",
+  "e.g. A child not yet born",
+  "e.g. A wedge-tailed eagle",
+];
+
+const BEING_DESCRIPTIONS = [
+  "A species from the past: something that was here long before you, shaping the world in ways you might not yet see.",
+  "A species from the present: a being that holds space in this moment, in the world you move through now. Could be human, could be more-than-human.",
+  "A species from the future: a whisper of what’s coming, a presence waiting on the edge of time.",
+  "Cultural Indicator Species, a non domesticated species of your choosing. An invite to step deeper into relation",
+];
+
+const STORY_INTRO = [
+  "You’ve all been moving through this world, shifting, learning, listening. Maybe without even realising it, we've been carrying stories, old stories and new ones too, stories unfolding right now, right now, right now...",
+  "This in an invite to take a moment, a breath and take step back to see where you stand and acknowledge and choose who walks with you.",
+  "This is about stepping into the flow, tracing the lines of connection, and drawing your own map because the world is shaped by what we carry forward.",
 ];
 
 type FormState = {
@@ -1417,7 +1433,7 @@ function PathScreen({
         </div>
 
         <div className="animate-fade-in mx-auto mt-[26px] max-w-[420px] text-center">
-          <div className="text-2xl text-[var(--step-fg)]">{active.name}</div>
+          <div className="text-2xl text-[var(--step-fg)]">{active.fullName ?? active.name}</div>
           <div className="mt-1 font-mono text-[11px] tracking-[0.06em] text-[var(--step-label)]">
             {active.tagline}
           </div>
@@ -1577,7 +1593,7 @@ function StoryScreen({
       <SectionHeader
         eyebrow="Your reflection"
         title="What brought you to the river?"
-        subtitle="A paragraph is plenty. Write like you are talking to a mentor."
+        subtitle={STORY_INTRO}
       />
 
       <div className="mt-[18px]">
@@ -1625,22 +1641,26 @@ function StoryScreen({
           <div className="mt-4 grid gap-2.5">
             {beings.map((b, i) => (
               <div key={i} className="rounded-2xl bg-[oklch(0.99_0.01_85)] p-3.5">
-                <div className="flex items-center gap-2.5">
+                <div className="flex items-start gap-2.5">
                   <div
                     aria-hidden="true"
                     className="grid h-[26px] w-[26px] shrink-0 place-items-center rounded-full border-[1.5px] border-ink bg-gold font-mono text-[11px] font-bold text-ink"
                   >
                     {i + 1}
                   </div>
-                  <input
-                    value={b.name}
-                    onChange={(e) => setBeing(i, { name: e.target.value })}
-                    placeholder={BEING_PLACEHOLDERS[i]}
-                    disabled={evaluating}
-                    aria-label={`Being ${i + 1} of 4: name`}
-                    className="flex-1 rounded-[10px] border border-ink/20 bg-white px-3 py-2 text-[13px] text-ink outline-none disabled:opacity-60"
-                  />
+                  <p id={`being-${i}-desc`} className="text-[13px] leading-relaxed text-ink/80">
+                    {BEING_DESCRIPTIONS[i]}
+                  </p>
                 </div>
+                <input
+                  value={b.name}
+                  onChange={(e) => setBeing(i, { name: e.target.value })}
+                  placeholder={BEING_PLACEHOLDERS[i]}
+                  disabled={evaluating}
+                  aria-label={`Being ${i + 1} of 4: name`}
+                  aria-describedby={`being-${i}-desc`}
+                  className="mt-2.5 w-full rounded-[10px] border border-ink/20 bg-white px-3 py-2 text-[13px] text-ink outline-none disabled:opacity-60"
+                />
                 <input
                   value={b.note}
                   onChange={(e) => setBeing(i, { note: e.target.value })}
@@ -2052,15 +2072,20 @@ function SectionHeader({
 }: {
   eyebrow: string;
   title: string;
-  subtitle?: string;
+  subtitle?: string | string[];
 }) {
+  const paragraphs = Array.isArray(subtitle) ? subtitle : subtitle ? [subtitle] : [];
   return (
     <div>
       <div className="font-mono text-[11px] tracking-[0.16em] text-secondary uppercase">
         {eyebrow}
       </div>
       <h2 className="mt-2 text-[30px] leading-tight text-ink">{title}</h2>
-      {subtitle && <p className="mt-1.5 text-sm text-ink/75">{subtitle}</p>}
+      {paragraphs.map((text, i) => (
+        <p key={i} className={`${i === 0 ? "mt-1.5" : "mt-3"} text-sm text-ink/75`}>
+          {text}
+        </p>
+      ))}
     </div>
   );
 }
