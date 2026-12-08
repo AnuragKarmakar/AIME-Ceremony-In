@@ -31,17 +31,21 @@ export const DEFAULT_CEREMONY_COPY = {
 
   storyEyebrow: "Your reflection",
   storyTitle: "What brought you to the river?",
-  storySubtitle: "A paragraph is plenty. Write like you are talking to a mentor.",
+  // Paragraphs are separated by a blank line.
+  storySubtitle:
+    "You’ve all been moving through this world, shifting, learning, listening. Maybe without even realising it, we've been carrying stories, old stories and new ones too, stories unfolding right now, right now, right now...\n\n" +
+    "This in an invite to take a moment, a breath and take step back to see where you stand and acknowledge and choose who walks with you.\n\n" +
+    "This is about stepping into the flow, tracing the lines of connection, and drawing your own map because the world is shaped by what we carry forward.",
   storyPlaceholder: "I keep noticing that...",
   storyHelp: "Written from the heart, not for the algorithm. At least 10 characters.",
   beingsEyebrow: "A relational welcome",
   beingsTitle: "Name four beings you bring with you.",
   beingsIntro:
     "Not yourself. Four others whose presence walks beside you into Imagination — past, present or future, human or more than human.",
-  beingPlaceholder1: "e.g. My grandmother Nan",
-  beingPlaceholder2: "e.g. A future child not yet born",
-  beingPlaceholder3: "e.g. The river near my home",
-  beingPlaceholder4: "e.g. Octavia Butler",
+  beingPlaceholder1: "e.g. My grandmother Nan, or the old river red gum",
+  beingPlaceholder2: "e.g. The river near my home",
+  beingPlaceholder3: "e.g. A child not yet born",
+  beingPlaceholder4: "e.g. A wedge-tailed eagle",
   beingNotePlaceholder: "Why they walk with you",
 
   verdictGreenBadge: "You are in",

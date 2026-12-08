@@ -62,23 +62,34 @@ const STEPS: { key: StepKey; label: string }[] = [
   { key: "journey", label: "River Run" },
 ];
 
-/**
- * One solid background per step (the design's level swatches: solids reduce
- * visual anxiety, unlike gradients). Steps are matched to swatches by name;
- * "Who you are" has no swatch of its own and takes Systems. Light
- * backgrounds switch the text on them to dark ink for contrast.
- */
-const STEP_THEME: Record<StepKey, { bg: string; tone: "dark" | "light" }> = {
-  welcome: { bg: "#47289F", tone: "dark" }, // L1 Welcome
-  path: { bg: "#571397", tone: "dark" }, // L2 Visa Path
-  identity: { bg: "#005454", tone: "dark" }, // L6 Systems
-  languages: { bg: "#005454", tone: "dark" }, // continues "Who you are", so no colour change between the two
-  story: { bg: "#0404AC", tone: "dark" }, // L3 Your Story
-  result: { bg: "#7989FF", tone: "light" }, // L8 Ceremony
-  quiz: { bg: "#CFC52C", tone: "light" }, // L4 Practice
-  agreements: { bg: "#AA2E00", tone: "dark" }, // L7 Commitments
-  journey: { bg: "#2D712A", tone: "dark" }, // L5 Mentoring
+type StepTheme = {
+  bg: string;
+  tone: "dark" | "light";
+  /** Gold labels fall below 4.5:1 on this background, so labels use cream. */
+  creamLabel?: boolean;
 };
+
+/**
+ * Approved step backgrounds (the design's level swatches: solids reduce
+ * visual anxiety, unlike gradients). Each step draws one at random; bright
+ * mustard (#CFC52C) was removed after design review. Light backgrounds switch
+ * the text on them to dark ink for contrast.
+ */
+const STEP_PALETTE: StepTheme[] = [
+  { bg: "#47289F", tone: "dark" }, // Indigo (first screen, before any step change)
+  { bg: "#571397", tone: "dark" },
+  { bg: "#005454", tone: "dark" },
+  { bg: "#0404AC", tone: "dark" },
+  { bg: "#7989FF", tone: "light" },
+  { bg: "#AA2E00", tone: "dark", creamLabel: true },
+  { bg: "#2D712A", tone: "dark", creamLabel: true },
+];
+
+/** Picks a random approved background, never the one already showing. */
+function pickStepTheme(current: StepTheme): StepTheme {
+  const options = STEP_PALETTE.filter((theme) => theme !== current);
+  return options[Math.floor(Math.random() * options.length)];
+}
 
 /** Shows every occurrence of `phrase` in `text` in the given colour. */
 function highlightPhrase(text: string, phrase: string, color: string): React.ReactNode {
@@ -109,15 +120,14 @@ function withFirstName(template: string, name: string, className: string): React
 }
 
 /** CSS variables for text and accents that sit directly on the step background. */
-function stepThemeVars(step: StepKey): React.CSSProperties {
-  const { bg, tone } = STEP_THEME[step];
+function stepThemeVars({ bg, tone, creamLabel }: StepTheme): React.CSSProperties {
   const vars =
     tone === "dark"
       ? {
           "--step-fg": "oklch(0.99 0.01 85)",
-          "--step-fg-soft": "oklch(0.99 0.01 85 / 0.82)",
+          "--step-fg-soft": "oklch(0.99 0.01 85 / 0.88)",
           "--step-fg-faint": "oklch(0.99 0.01 85 / 0.25)",
-          "--step-label": "var(--color-gold)",
+          "--step-label": creamLabel ? "oklch(0.99 0.01 85)" : "var(--color-gold)",
           "--step-highlight": "var(--color-gold)",
           // Form navigation's primary action (the design's gold "NEXT" pill).
           "--step-cta-bg": "#D4BF5C",
@@ -125,7 +135,7 @@ function stepThemeVars(step: StepKey): React.CSSProperties {
         }
       : {
           "--step-fg": "var(--color-ink)",
-          "--step-fg-soft": "oklch(0.16 0.02 280 / 0.75)",
+          "--step-fg-soft": "oklch(0.16 0.02 280 / 0.82)",
           "--step-fg-faint": "oklch(0.16 0.02 280 / 0.22)",
           "--step-label": "var(--color-ink)",
           "--step-highlight": "oklch(0.99 0.01 85)",
@@ -140,6 +150,8 @@ type PathId = "joy-corp" | "presidents" | "schools" | "systems" | "iksl";
 const PATHS: {
   id: PathId;
   name: string;
+  /** Optional longer title shown under the carousel; the card keeps `name`. */
+  fullName?: string;
   tagline: string;
   description: string;
   mono: string;
@@ -149,8 +161,10 @@ const PATHS: {
   {
     id: "joy-corp",
     name: "Joy Corp",
+    fullName: "Just Organizations and You Corp",
     tagline: "For organisations rewriting how business feels",
-    description: "Companies redesigning around relational value, mentoring and joy.",
+    description:
+      "For businesses, organizations, and companies focused on joy, nature, mentoring, peace, IMAGI-NATION, and systems-change at an institutional level.",
     mono: "JC",
     swatch: "oklch(0.70 0.14 45)",
     banner: "/design/path-joy-corp.png",
@@ -159,7 +173,8 @@ const PATHS: {
     id: "presidents",
     name: "IMAGI-NATION Presidents",
     tagline: "For young leaders imagining new nations",
-    description: "Young people age 13 to 18 leading unreasonable, world changing projects.",
+    description:
+      "For young people ages 12–30 driving change in schools and communities through leadership, advocacy, and community action projects.",
     mono: "IP",
     swatch: "oklch(0.82 0.14 88)",
     banner: "/design/path-presidents.png",
@@ -168,7 +183,8 @@ const PATHS: {
     id: "schools",
     name: "IMAGI-NATION Schools",
     tagline: "For classrooms that mentor forward",
-    description: "Schools weaving imagination and mentoring into how learning happens.",
+    description:
+      "For teachers, schools, and educator ecosystems creating supportive environments for young people and IMAGI-NATION Presidents.",
     mono: "IS",
     swatch: "oklch(0.70 0.11 190)",
     banner: "/design/path-schools.png",
@@ -177,7 +193,8 @@ const PATHS: {
     id: "systems",
     name: "Systems Change Citizens",
     tagline: "For everyday change makers",
-    description: "Citizens learning to shift the systems around them through mentoring.",
+    description:
+      "For adults and everyday individuals interested in climate, social justice, diversity and inclusion, and other systems-change projects.",
     mono: "SC",
     swatch: "oklch(0.60 0.12 230)",
     banner: "/design/path-systems.png",
@@ -186,7 +203,8 @@ const PATHS: {
     id: "iksl",
     name: "Indigenous Knowledge Systems Labs",
     tagline: "For custodians of ancient future thinking",
-    description: "Labs centering Indigenous knowledge as design for the next 100 years.",
+    description:
+      "For Indigenous groups and communities building pathways for Indigenous knowledge to be valued, recognized, and exchanged within larger systems. As an IKSL Action Visa Holder, you are invited to contribute to the development pathway of 1000 Indigenous Knowledge Systems Labs, informing systems design globally by the death date of IMAGI-NATION.",
     mono: "IK",
     swatch: "oklch(0.58 0.17 30)",
     banner: "/design/path-iksl.png",
@@ -252,6 +270,13 @@ const AGREEMENTS_FALLBACK: AgreementContent[] = [
 
 type Being = { name: string; note: string };
 
+const BEING_DESCRIPTIONS = [
+  "A species from the past: something that was here long before you, shaping the world in ways you might not yet see.",
+  "A species from the present: a being that holds space in this moment, in the world you move through now. Could be human, could be more-than-human.",
+  "A species from the future: a whisper of what’s coming, a presence waiting on the edge of time.",
+  "Cultural Indicator Species, a non domesticated species of your choosing. An invite to step deeper into relation",
+];
+
 type FormState = {
   goldenTicket: string;
   path: PathId | null;
@@ -315,10 +340,13 @@ type SavedProgress = {
   /** Quiz page the applicant was on, and how many pages earned XP. Optional: older saves lack them. */
   quizPage?: number;
   quizPagesDone?: number;
+  /** Whether the check-in intro was passed. Optional: older saves lack it. */
+  quizIntroDone?: boolean;
 };
 
 /** The final step. Reaching River Run means the ceremony has been submitted. */
 const JOURNEY_IDX = STEPS.findIndex((s) => s.key === "journey");
+const QUIZ_IDX = STEPS.findIndex((s) => s.key === "quiz");
 
 /** A saved page number, kept inside [0, max] even if the stored value is stale or corrupt. */
 const toIndex = (v: unknown, max: number) =>
@@ -373,6 +401,13 @@ function loadSavedProgress(): SavedProgress | null {
       evaluation: parsed.evaluation ?? null,
       quizPage: toIndex(parsed.quizPage, QUIZ_PAGES.length - 1),
       quizPagesDone: toIndex(parsed.quizPagesDone, QUIZ_PAGES.length),
+      // A save from before the intro existed that is already in (or past) the
+      // check-in counts as having seen it, so nobody resuming mid-survey is
+      // sent back through the intro.
+      quizIntroDone:
+        typeof parsed.quizIntroDone === "boolean"
+          ? parsed.quizIntroDone
+          : parsed.stepIdx >= QUIZ_IDX,
     };
   } catch {
     return null;
@@ -399,9 +434,20 @@ function CeremonyIn() {
     rate_limited: text.ticketRateLimited,
   };
 
+  // Background for the current step. Starts on the first palette colour so the
+  // server and client render the same thing, then a new colour is drawn only
+  // when the step changes (never during render), so it can't change mid-step.
+  const [stepTheme, setStepTheme] = useState(STEP_PALETTE[0]);
+  const themedStepIdx = useRef(0);
   useEffect(() => {
-    document.body.style.backgroundColor = STEP_THEME[step].bg;
-  }, [step]);
+    if (themedStepIdx.current === stepIdx) return;
+    themedStepIdx.current = stepIdx;
+    setStepTheme((current) => pickStepTheme(current));
+  }, [stepIdx]);
+
+  useEffect(() => {
+    document.body.style.backgroundColor = stepTheme.bg;
+  }, [stepTheme]);
 
   // Gently return to the top whenever the step changes so each screen
   // starts in view instead of wherever the last one was scrolled to.
@@ -527,6 +573,8 @@ function CeremonyIn() {
   // same page; quizPagesDone counts pages that have already earned XP.
   const [quizPage, setQuizPage] = useState(0);
   const [quizPagesDone, setQuizPagesDone] = useState(0);
+  // Whether the check-in intro has been passed; saved so a resume skips it.
+  const [quizIntroDone, setQuizIntroDone] = useState(false);
   const xp = stepIdx * 100 + quizPagesDone * XP_PER_QUIZ_PAGE;
 
   const setQuizAnswer = useCallback((id: string, v: number) => {
@@ -564,6 +612,7 @@ function CeremonyIn() {
         evaluation,
         quizPage,
         quizPagesDone,
+        quizIntroDone,
       };
       localStorage.setItem(PROGRESS_STORAGE_KEY, JSON.stringify(payload));
     } catch {
@@ -580,6 +629,7 @@ function CeremonyIn() {
     evaluation,
     quizPage,
     quizPagesDone,
+    quizIntroDone,
   ]);
 
   const resumeProgress = () => {
@@ -588,6 +638,7 @@ function CeremonyIn() {
     setEvaluation(savedProgress.evaluation);
     setQuizPage(savedProgress.quizPage ?? 0);
     setQuizPagesDone(savedProgress.quizPagesDone ?? 0);
+    setQuizIntroDone(savedProgress.quizIntroDone ?? false);
     setDirection("forward");
     setStepIdx(savedProgress.stepIdx);
     setResumeDecided(true);
@@ -820,7 +871,7 @@ function CeremonyIn() {
 
   return (
     <CeremonyTextContext.Provider value={text}>
-      <div className="step-theme" style={stepThemeVars(step)}>
+      <div className="step-theme" style={stepThemeVars(stepTheme)}>
         <SplashScreen />
         <div
           aria-hidden="true"
@@ -917,6 +968,8 @@ function CeremonyIn() {
                   onBack={back}
                   onFinish={next}
                   onPageComplete={completeQuizPage}
+                  introDone={quizIntroDone}
+                  setIntroDone={setQuizIntroDone}
                 />
               )}
               {step === "agreements" && (
@@ -1143,7 +1196,7 @@ function WelcomeScreen({
         <span aria-hidden="true">✦</span> {text.welcomeEyebrow}
       </div>
       <h1 className="mt-5 text-[46px] leading-[0.98] text-ink">
-        {highlightPhrase(text.welcomeTitle, "Ceremony-In", STEP_THEME.welcome.bg)}
+        {highlightPhrase(text.welcomeTitle, "Ceremony-In", STEP_PALETTE[0].bg)}
       </h1>
       <p className="mt-4 max-w-md text-base leading-relaxed text-ink/65">{text.welcomeIntro}</p>
 
@@ -1443,7 +1496,7 @@ function PathScreen({
         </div>
 
         <div className="animate-fade-in mx-auto mt-[26px] max-w-[420px] text-center">
-          <div className="text-2xl text-[var(--step-fg)]">{active.name}</div>
+          <div className="text-2xl text-[var(--step-fg)]">{active.fullName ?? active.name}</div>
           <div className="mt-1 font-mono text-[11px] tracking-[0.06em] text-[var(--step-label)]">
             {active.tagline}
           </div>
@@ -1471,7 +1524,7 @@ function PathScreen({
               <span className="text-[var(--step-fg-soft)]">Status</span>
               <span
                 className="font-bold"
-                style={{ color: activeChosen ? "var(--color-gold)" : "var(--step-fg-soft)" }}
+                style={{ color: activeChosen ? "var(--step-label)" : "var(--step-fg-soft)" }}
               >
                 {activeChosen ? "✓ Chosen" : "Not selected yet"}
               </span>
@@ -1686,22 +1739,26 @@ function StoryScreen({
           <div className="mt-4 grid gap-2.5">
             {beings.map((b, i) => (
               <div key={i} className="rounded-2xl bg-[oklch(0.99_0.01_85)] p-3.5">
-                <div className="flex items-center gap-2.5">
+                <div className="flex items-start gap-2.5">
                   <div
                     aria-hidden="true"
                     className="grid h-[26px] w-[26px] shrink-0 place-items-center rounded-full border-[1.5px] border-ink bg-gold font-mono text-[11px] font-bold text-ink"
                   >
                     {i + 1}
                   </div>
-                  <input
-                    value={b.name}
-                    onChange={(e) => setBeing(i, { name: e.target.value })}
-                    placeholder={beingPlaceholders[i]}
-                    disabled={evaluating}
-                    aria-label={`Being ${i + 1} of 4: name`}
-                    className="flex-1 rounded-[10px] border border-ink/20 bg-white px-3 py-2 text-[13px] text-ink outline-none disabled:opacity-60"
-                  />
+                  <p id={`being-${i}-desc`} className="text-[13px] leading-relaxed text-ink/80">
+                    {BEING_DESCRIPTIONS[i]}
+                  </p>
                 </div>
+                <input
+                  value={b.name}
+                  onChange={(e) => setBeing(i, { name: e.target.value })}
+                  placeholder={beingPlaceholders[i]}
+                  disabled={evaluating}
+                  aria-label={`Being ${i + 1} of 4: name`}
+                  aria-describedby={`being-${i}-desc`}
+                  className="mt-2.5 w-full rounded-[10px] border border-ink/20 bg-white px-3 py-2 text-[13px] text-ink outline-none disabled:opacity-60"
+                />
                 <input
                   value={b.note}
                   onChange={(e) => setBeing(i, { note: e.target.value })}
@@ -2080,15 +2137,23 @@ function SectionHeader({
 }: {
   eyebrow: string;
   title: string;
-  subtitle?: string;
+  subtitle?: string | string[];
 }) {
+  // A blank line in the text (e.g. CMS copy) starts a new paragraph.
+  const paragraphs = (Array.isArray(subtitle) ? subtitle : (subtitle ?? "").split(/\n\s*\n/))
+    .map((p) => p.trim())
+    .filter(Boolean);
   return (
     <div>
       <div className="font-mono text-[11px] tracking-[0.16em] text-secondary uppercase">
         {eyebrow}
       </div>
       <h2 className="mt-2 text-[30px] leading-tight text-ink">{title}</h2>
-      {subtitle && <p className="mt-1.5 text-sm text-ink/75">{subtitle}</p>}
+      {paragraphs.map((text, i) => (
+        <p key={i} className={`${i === 0 ? "mt-1.5" : "mt-3"} text-sm text-ink/75`}>
+          {text}
+        </p>
+      ))}
     </div>
   );
 }
