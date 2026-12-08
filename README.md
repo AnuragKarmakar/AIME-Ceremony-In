@@ -11,7 +11,7 @@ Live: http://3.217.19.123/
 - **Languages** — the mother tongue is chosen from a searchable list; if theirs is missing, "Other" at the bottom of the list reveals a box to type it, and that text is saved as their mother tongue. The next page, **Your languages**, optionally collects any other languages they speak (picked from the list or typed via "Other"), saved in the `Other Languages` column.
 - **AI-reviewed reflection** — the applicant's written reflection and the "four beings" they name are sent to Gemini, which returns a verdict (`green` / `yellow` / `red_flag` / `red_block`) with a warm, human-readable headline and reason. `red_block` stops the applicant; `yellow` and `red_flag` can continue and are marked for admin review. If Gemini is temporarily overloaded (HTTP 503), the applicant is offered a "Skip and continue" option, recorded as `yellow` with admin review.
 - **Golden Ticket** — an optional numeric ticket, verified against Airtable and the applicant's name (see below).
-- **Relational Check-in quiz** — 39 sections and 61 questions, grouped into five themes (Imagination, Seven Elements of Relations, Ways of Being, Logic, Indigenous Systems Design). Questions are split into cards of at most four, shown one or two cards per screen (10 screens), with slider inputs, Energy per screen, and a milestone screen at the end of each theme (a blue page with a short transition video). Answers are stored with the submission but are not scored or sent to the AI evaluation. Paging is defined in [quiz.pages.ts](src/lib/quiz.pages.ts).
+- **Relational Check-in quiz** — 39 sections and 61 questions, grouped into five themes (Imagination, Seven Elements of Relations, Ways of Being, Logic, Indigenous Systems Design). Questions are split into cards of at most four, shown one or two cards per screen (10 screens), with slider inputs, Energy per screen, and a milestone screen at the end of each theme (a blue page with a short transition video). Answers are stored with the submission (`Quiz Answers`, keyed by question id) but are not scored or sent to the AI evaluation. Themes, sections, questions, answer scales and each theme's animation are edited in Wagtail (Content Management → Relational Check-in); the site lays them out into cards and screens itself ([quiz.pages.ts](src/lib/quiz.pages.ts)) and falls back to the built-in copy in [quiz.data.ts](src/lib/quiz.data.ts) when the CMS can't be reached. A saved answer to a question that has since been removed is dropped when submitting.
 - **Agreements** — after the quiz, the applicant reads each agreement (for example the Social Contract and Healthy Child Protection) and completes every item before continuing: statements are ticked individually, and multiple-choice questions are answered (when the CMS marks a correct answer, the applicant must choose it, with instant "That's right" / "Not quite" feedback). Agreements, statements and questions are managed in the Wagtail CMS. What each applicant accepted is stored in the `Agreements Accepted` column as JSON: for each agreement, the slug and title, the revision they were shown and the one live at submission, a sha256 of the exact text, the statement ids they ticked, each question with the answer chosen and whether it was correct, and `allAccepted`/`verified` flags. The server checks this against the live CMS before storing it ([agreements-consent.server.ts](src/lib/agreements-consent.server.ts)).
 - **River Run** — a gamified preview of the mentoring pathway stages that unlock after Ceremony-In (Meet your Mentor, Cohort Circle, First Ripple Project, River Council, Custodian).
 - **Leave and come back** — see [Save and resume](#save-and-resume) below.
@@ -58,7 +58,7 @@ The approval logic lives in [evaluate.functions.ts](src/lib/evaluate.functions.t
 - [Zod](https://zod.dev) — server function input validation
 - [TanStack Query](https://tanstack.com/query) — client-side data fetching
 - Google **Gemini API** (OpenAI-compatible endpoint) — reflection evaluation
-- **Wagtail** CMS ([aime-ceremony-cms](../aime-ceremony-cms), Django) — Visa Path and Agreement content
+- **Wagtail** CMS ([aime-ceremony-cms](../aime-ceremony-cms), Django) — Visa Paths, Agreements, screen copy and the quiz
 - **Airtable** — submission storage and Golden Ticket validation
 - Hosted on **AWS** (EC2 behind Caddy, with the Wagtail CMS alongside); [apprunner.yaml](apprunner.yaml) holds the App Runner configuration
 
@@ -86,9 +86,10 @@ src/
     submit.functions.ts    # Server function: writes a completed ceremony to Airtable
     golden-ticket.server.ts     # Server-only: checks a ticket number + name against Airtable
     golden-ticket.functions.ts  # Server function used by the identity step (rate limited)
-    wagtail.functions.ts   # Server functions: fetch Visa Paths and Agreements from Wagtail
-    quiz.data.ts            # All 39 quiz sections/questions/scales
-    quiz.pages.ts           # Groups sections into themes, cards (max 4 questions) and screens
+    wagtail.functions.ts   # Server functions: fetch Visa Paths, Agreements, Ceremony text and the quiz from Wagtail
+    quiz.data.ts            # Quiz types, built-in quiz (fallback) and mergeQuiz() for the CMS version
+    quiz.pages.ts           # Lays a quiz out into cards (max 4 questions) and screens; answers to submit
+    quiz-context.ts         # React context carrying the quiz layout
     languages.ts             # Language list for the mother-tongue combobox
     error-capture.ts / error-page.ts / lovable-error-reporting.ts
                               # SSR error handling + Lovable error reporting
@@ -135,7 +136,7 @@ AIRTABLE_TICKETS_APPLICANT_TABLE=tblXXXXXXXXXXXXXX
 - `GEMINI_API_KEY` is required. The reflection evaluation server function ([evaluate.functions.ts](src/lib/evaluate.functions.ts)) throws if it is missing, except for Golden Ticket holders, who are approved regardless. It is read via `process.env`, so when deploying it must be set in the hosting environment: `.env` is git-ignored and never deployed.
 - `AIRTABLE_TOKEN`, `AIRTABLE_BASE_ID` and `AIRTABLE_TABLE` are required for submission storage. Completed submissions are written to Airtable from [submit.functions.ts](src/lib/submit.functions.ts), a server function, so the token never reaches the browser. That file is the only place that knows the Airtable column names.
 - `AIRTABLE_TICKETS_*` configure Golden Ticket validation. The token needs `data.records:read` on the tickets base, which is a different base from the submissions one. `..._TICKET_TABLE` is the `Tickets` table (with a `Ticket #` column linked to `Applicant`) and `..._APPLICANT_TABLE` is the `Applicant` table (with a `Name` column). If any of these is missing, tickets are simply not honoured and everyone is reviewed as a normal applicant. Like the other secrets, they must be set in the hosting environment.
-- `WAGTAIL_API_URL` is optional. Visa Path, Agreement and screen copy ("Ceremony text": Welcome, page headings, verdict messages, Golden Ticket messages, River Run stages and more) is fetched from the Wagtail API by [wagtail.functions.ts](src/lib/wagtail.functions.ts), and the app falls back to hardcoded copy if the variable is unset or the CMS is unreachable.
+- `WAGTAIL_API_URL` is optional. Visa Path, Agreement and screen copy ("Ceremony text": Welcome, page headings, verdict messages, Golden Ticket messages, River Run stages and more) and the Relational Check-in quiz are fetched from the Wagtail API by [wagtail.functions.ts](src/lib/wagtail.functions.ts), and the app falls back to hardcoded copy if the variable is unset or the CMS is unreachable.
 
 ### Run the Wagtail CMS (optional)
 

@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { mergeCeremonyText } from "./ceremony-text";
+import { mergeQuiz } from "./quiz.data";
 
 const VisaPathContentSchema = z.object({
   slug: z.string(),
@@ -176,3 +177,15 @@ export async function loadCeremonyText() {
 export const fetchCeremonyText = createServerFn({ method: "GET" }).handler(() =>
   loadCeremonyText(),
 );
+
+/**
+ * The Relational Check-in (quiz) as published in Wagtail. Never fails: with
+ * no CMS, or nothing usable in it, it returns the built-in quiz.
+ */
+export async function loadCheckIn() {
+  const data = (await fetchWagtailJson("checkin/")) as { items?: unknown[] } | null;
+  const item = data?.items?.[0];
+  return mergeQuiz(item && typeof item === "object" ? (item as Record<string, unknown>) : null);
+}
+
+export const fetchCheckIn = createServerFn({ method: "GET" }).handler(() => loadCheckIn());

@@ -1,3 +1,12 @@
+// The Relational Check-in (the quiz). AIME edits it in Wagtail (Content
+// Management -> Relational Check-in); the content below is the built-in copy,
+// used whenever the CMS is unreachable or sends nothing usable. It matches
+// what the CMS was first seeded with, including every question's id.
+//
+// A question's id is what its answer is stored under (in the browser while the
+// applicant is going, then in Airtable's "Quiz Answers"), and an answer is a
+// position on its section's scale (0 = first option).
+
 export type QuizScale = readonly string[];
 
 export type QuizQuestion = {
@@ -13,6 +22,43 @@ export type QuizSection = {
   scale: QuizScale;
   questions: QuizQuestion[];
 };
+
+/** Animation on the screen after a theme is finished ("badge" = no video). */
+export type QuizAnimation =
+  | "imagine-bloom"
+  | "pigeon-takeoff"
+  | "paper-crane-fold"
+  | "puzzle-snap"
+  | "australia-glow"
+  | "badge";
+
+const ANIMATIONS: QuizAnimation[] = [
+  "imagine-bloom",
+  "pigeon-takeoff",
+  "paper-crane-fold",
+  "puzzle-snap",
+  "australia-glow",
+  "badge",
+];
+
+export type QuizTheme = {
+  key: string;
+  title: string;
+  blurb: string;
+  animation: QuizAnimation;
+  sections: QuizSection[];
+};
+
+export type QuizContent = {
+  /** Published CMS version, or null for the built-in copy. */
+  revisionId: number | null;
+  themes: QuizTheme[];
+};
+
+/** The website stores answer positions 0-5, so a scale has at most six options. */
+export const MAX_SCALE_OPTIONS = 6;
+/** Matches the submission limit in submit.functions.ts. */
+export const MAX_QUIZ_QUESTIONS = 200;
 
 const SCALE_FREQ = ["Never", "Infrequently", "Sometimes", "Most of the time", "Always"] as const;
 const SCALE_FREQ_REVERSED = ["Always", "Most of the time", "Sometimes", "Infrequently", "Never"] as const;
@@ -61,7 +107,7 @@ function section(
   };
 }
 
-export const QUIZ_SECTIONS: QuizSection[] = [
+const QUIZ_SECTIONS: QuizSection[] = [
   section("imagination", "Imagination", SCALE_FREQ, [
     "Are you imaginatively hopeful?",
     "Do you feel energised by imagination?",
@@ -198,11 +244,157 @@ export const QUIZ_SECTIONS: QuizSection[] = [
   ]),
 ];
 
-export const DEFAULT_QUIZ_ANSWERS: Record<string, number> = QUIZ_SECTIONS.reduce(
-  (acc, s) => {
-    const mid = Math.floor((s.scale.length - 1) / 2);
-    for (const q of s.questions) acc[q.id] = mid;
-    return acc;
+/** The five themes the sections are grouped into, in order. */
+const THEMES: (Omit<QuizTheme, "sections"> & { sectionKeys: string[] })[] = [
+  {
+    key: "imagination",
+    title: "Imagination",
+    blurb: "How you dream, wonder and make room for what isn't here yet.",
+    animation: "imagine-bloom",
+    sectionKeys: [
+      "imagination",
+      "platypus",
+      "emergence",
+      "invitation",
+      "big-talk",
+      "inheritance",
+      "potential",
+    ],
   },
-  {} as Record<string, number>,
-);
+  {
+    key: "relations",
+    title: "Seven Elements of Relations",
+    blurb: "How you connect with people, with nature and with knowledge.",
+    animation: "pigeon-takeoff",
+    sectionKeys: [
+      "relations-1",
+      "relations-2",
+      "relations-3",
+      "relations-4",
+      "relations-5",
+      "relations-6",
+      "relations-7",
+    ],
+  },
+  {
+    key: "ways-of-being",
+    title: "Ways of Being",
+    blurb: "The values you carry with you down the river.",
+    animation: "paper-crane-fold",
+    sectionKeys: [
+      "imagi-nation",
+      "death",
+      "mentors-not-saviours",
+      "hope",
+      "change",
+      "freedom",
+      "rebellious",
+      "listening",
+      "empathy",
+      "brave-goals",
+      "no-shame",
+      "initiative",
+      "yes-and",
+      "forgiveness",
+      "kindness",
+      "gift-of-time",
+      "failure",
+      "asking-questions",
+      "effort",
+      "know-yourself",
+    ],
+  },
+  {
+    key: "logic",
+    title: "Logic",
+    blurb: "How you reason when the water gets rough.",
+    animation: "puzzle-snap",
+    sectionKeys: ["logic"],
+  },
+  {
+    key: "indigenous-systems",
+    title: "Indigenous Systems Design",
+    blurb: "Learning from the oldest continuous knowledge systems on Earth.",
+    animation: "australia-glow",
+    sectionKeys: ["systems-theory", "systems-application", "systems-knowledge", "relational-map"],
+  },
+];
+
+const sectionsByKey = new Map(QUIZ_SECTIONS.map((s) => [s.key, s]));
+
+export const DEFAULT_QUIZ: QuizContent = {
+  revisionId: null,
+  themes: THEMES.map(({ sectionKeys, ...theme }) => ({
+    ...theme,
+    sections: sectionKeys.map((key) => {
+      const section = sectionsByKey.get(key);
+      if (!section) throw new Error(`Quiz theme "${theme.key}" lists unknown section "${key}".`);
+      return section;
+    }),
+  })),
+};
+
+const text = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+/**
+ * The CMS's published check-in (an item from /api/v2/checkin/), checked
+ * piece by piece. Anything incomplete is left out: a question with no text or
+ * id, a section with fewer than two answer options or no questions, a theme
+ * with no sections. If nothing usable is left, the built-in quiz is used.
+ */
+export function mergeQuiz(cms: Record<string, unknown> | null | undefined): QuizContent {
+  if (!cms || !Array.isArray(cms.quiz)) return DEFAULT_QUIZ;
+  const seenIds = new Set<string>();
+  let questionCount = 0;
+  const themes: QuizTheme[] = [];
+
+  cms.quiz.forEach((rawTheme, t) => {
+    if (!isRecord(rawTheme) || !text(rawTheme.title) || !Array.isArray(rawTheme.sections)) return;
+    const sectionKeys = new Set<string>();
+    const sections: QuizSection[] = [];
+    rawTheme.sections.forEach((rawSection, s) => {
+      if (!isRecord(rawSection) || !text(rawSection.title)) return;
+      const scale = Array.isArray(rawSection.answers)
+        ? rawSection.answers.map(text).filter(Boolean).slice(0, MAX_SCALE_OPTIONS)
+        : [];
+      if (scale.length < 2 || !Array.isArray(rawSection.questions)) return;
+      const questions: QuizQuestion[] = [];
+      for (const rawQuestion of rawSection.questions) {
+        if (!isRecord(rawQuestion)) continue;
+        const id = text(rawQuestion.id);
+        const prompt = text(rawQuestion.prompt);
+        if (!id || !prompt || seenIds.has(id) || questionCount >= MAX_QUIZ_QUESTIONS) continue;
+        seenIds.add(id);
+        questionCount++;
+        questions.push({ id, prompt });
+      }
+      if (questions.length === 0) return;
+      let key = text(rawSection.id) || `section-${t}-${s}`;
+      if (sectionKeys.has(key)) key = `${key}-${s}`;
+      sectionKeys.add(key);
+      sections.push({
+        key,
+        title: text(rawSection.title),
+        subtitle: text(rawSection.subtitle) || undefined,
+        intro: text(rawSection.intro) || undefined,
+        scale,
+        questions,
+      });
+    });
+    if (sections.length === 0) return;
+    const animation = ANIMATIONS.find((a) => a === rawTheme.animation) ?? "badge";
+    themes.push({
+      key: text(rawTheme.id) || `theme-${t}`,
+      title: text(rawTheme.title),
+      blurb: text(rawTheme.blurb),
+      animation,
+      sections,
+    });
+  });
+
+  if (themes.length === 0) return DEFAULT_QUIZ;
+  const revisionId = typeof cms.revision_id === "number" ? cms.revision_id : null;
+  return { revisionId, themes };
+}

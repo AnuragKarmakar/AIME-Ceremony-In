@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { evaluateStory, type EvaluationResult } from "@/lib/evaluate.functions";
@@ -8,6 +8,7 @@ import { verifyGoldenTicket } from "@/lib/golden-ticket.functions";
 import {
   fetchAgreements,
   fetchCeremonyText,
+  fetchCheckIn,
   fetchVisaPaths,
   type AgreementContent,
   type VisaPathContent,
@@ -22,16 +23,24 @@ import { FormNav } from "@/components/FormNav";
 import { CeremonyTextContext, useCeremonyText } from "@/lib/ceremony-text-context";
 import { fillPlaceholders } from "@/lib/ceremony-text";
 import { SaveNote } from "@/components/SaveNote";
-import { DEFAULT_QUIZ_ANSWERS } from "@/lib/quiz.data";
-import { QUIZ_PAGES, XP_PER_QUIZ_PAGE } from "@/lib/quiz.pages";
+import {
+  answersForSubmission,
+  buildQuizLayout,
+  XP_PER_QUIZ_PAGE,
+  type QuizLayout,
+} from "@/lib/quiz.pages";
+import { QuizLayoutContext } from "@/lib/quiz-context";
 import { ChevronDown, Loader2, Lock, ShieldAlert, ShieldCheck, ShieldQuestion } from "lucide-react";
 
 export const Route = createFileRoute("/")({
   component: CeremonyIn,
-  // Screen copy from Wagtail (Ceremony text), fetched with the page so the
-  // server-rendered HTML already has it. Never fails: without the CMS it
-  // returns the built-in copy.
-  loader: () => fetchCeremonyText(),
+  // Screen copy (Ceremony text) and the Relational Check-in quiz from Wagtail,
+  // fetched with the page so the server-rendered HTML already has them. Never
+  // fails: without the CMS each falls back to its built-in copy.
+  loader: async () => {
+    const [text, quiz] = await Promise.all([fetchCeremonyText(), fetchCheckIn()]);
+    return { text, quiz };
+  },
 });
 
 type StepKey =
@@ -296,7 +305,8 @@ type FormState = {
   agreementAnswers: Record<string, string>;
 };
 
-function createBlankForm(): FormState {
+/** An empty form. `quizAnswers` start at the middle of each question's scale. */
+function createBlankForm(quizDefaults: Record<string, number>): FormState {
   return {
     goldenTicket: "",
     path: null,
@@ -314,7 +324,7 @@ function createBlankForm(): FormState {
       { name: "", note: "" },
       { name: "", note: "" },
     ],
-    quizAnswers: DEFAULT_QUIZ_ANSWERS,
+    quizAnswers: { ...quizDefaults },
     agreementsAccepted: {},
     agreementAnswers: {},
   };
@@ -352,7 +362,7 @@ const QUIZ_IDX = STEPS.findIndex((s) => s.key === "quiz");
 const toIndex = (v: unknown, max: number) =>
   Math.min(Math.max(typeof v === "number" && Number.isFinite(v) ? Math.trunc(v) : 0, 0), max);
 
-function loadSavedProgress(): SavedProgress | null {
+function loadSavedProgress(quiz: QuizLayout): SavedProgress | null {
   try {
     const raw = localStorage.getItem(PROGRESS_STORAGE_KEY);
     if (!raw) return null;
@@ -382,7 +392,7 @@ function loadSavedProgress(): SavedProgress | null {
 
     // Fill in anything a save from an older build lacks, so a field added to
     // the form later never arrives undefined.
-    const blank = createBlankForm();
+    const blank = createBlankForm(quiz.defaultAnswers);
     const saved = parsed.form;
     return {
       version: PROGRESS_STORAGE_VERSION,
@@ -399,8 +409,10 @@ function loadSavedProgress(): SavedProgress | null {
           : [],
       },
       evaluation: parsed.evaluation ?? null,
-      quizPage: toIndex(parsed.quizPage, QUIZ_PAGES.length - 1),
-      quizPagesDone: toIndex(parsed.quizPagesDone, QUIZ_PAGES.length),
+      // The quiz may have been edited since: page numbers are kept in range,
+      // and answers to removed questions are dropped when submitting.
+      quizPage: toIndex(parsed.quizPage, quiz.pages.length - 1),
+      quizPagesDone: toIndex(parsed.quizPagesDone, quiz.pages.length),
       // A save from before the intro existed that is already in (or past) the
       // check-in counts as having seen it, so nobody resuming mid-survey is
       // sent back through the intro.
@@ -426,7 +438,8 @@ function CeremonyIn() {
   const [stepIdx, setStepIdx] = useState(0);
   const [direction, setDirection] = useState<"forward" | "back">("forward");
   const step = STEPS[stepIdx].key;
-  const text = Route.useLoaderData();
+  const { text, quiz } = Route.useLoaderData();
+  const quizLayout = useMemo(() => buildQuizLayout(quiz), [quiz]);
   // What the applicant sees when the identity-step ticket check does not pass.
   const ticketMessages = {
     invalid: text.ticketInvalid,
@@ -458,7 +471,7 @@ function CeremonyIn() {
   // Lazy initializer: the object literal below (including the beings array)
   // is only ever constructed once, on mount, instead of being rebuilt and
   // discarded on every re-render.
-  const [form, setForm] = useState<FormState>(createBlankForm);
+  const [form, setForm] = useState<FormState>(() => createBlankForm(quizLayout.defaultAnswers));
 
   // Whether an earlier visit left progress on this device. Read in an effect
   // rather than during render: the server cannot see localStorage, so a render
@@ -469,9 +482,9 @@ function CeremonyIn() {
   const [progressChecked, setProgressChecked] = useState(false);
   const [resumeDecided, setResumeDecided] = useState(false);
   useEffect(() => {
-    setSavedProgress(loadSavedProgress());
+    setSavedProgress(loadSavedProgress(quizLayout));
     setProgressChecked(true);
-  }, []);
+  }, [quizLayout]);
 
   const [evaluation, setEvaluation] = useState<EvaluationResult | null>(null);
   const [evaluating, setEvaluating] = useState(false);
@@ -732,7 +745,12 @@ function CeremonyIn() {
   // has the submission; if the write fails it stays, so the applicant can retry
   // from River Run or come back later and continue from Agreements.
   const completeCeremony = async () => {
-    const stored = await storeSubmission("complete", evaluation, form.quizAnswers, true);
+    const stored = await storeSubmission(
+      "complete",
+      evaluation,
+      answersForSubmission(quizLayout, form.quizAnswers),
+      true,
+    );
     if (stored) {
       setCeremonyStored(true);
       clearSavedProgress();
@@ -871,150 +889,152 @@ function CeremonyIn() {
 
   return (
     <CeremonyTextContext.Provider value={text}>
-      <div className="step-theme" style={stepThemeVars(stepTheme)}>
-        <SplashScreen />
-        <div
-          aria-hidden="true"
-          className="fixed inset-0"
-          style={{ background: "var(--step-bg)" }}
-        />
-        <XpToast show={showXpToast} amount={xpToastAmount} />
-        <main
-          className={`relative z-[1] mx-auto flex min-h-dvh flex-col px-5 py-[52px] pb-[90px] ${
-            step === "quiz" ? "max-w-3xl min-[900px]:max-w-6xl" : "max-w-3xl"
-          }`}
-        >
-          <CeremonyHeader
-            onHome={() => goTo("welcome")}
-            name={showIdentityBadge ? fullName : null}
-            pathName={showIdentityBadge ? pathName : null}
-            stepIdx={stepIdx}
-            totalSteps={STEPS.length}
-            xp={xp}
-            stepLabel={STEPS[stepIdx].label}
-            identityDone={stepIdx > identityIdx}
-            storyDone={stepIdx > storyIdx}
-            checkinDone={stepIdx > quizIdx}
-            agreementsDone={stepIdx > agreementsIdx}
+      <QuizLayoutContext.Provider value={quizLayout}>
+        <div className="step-theme" style={stepThemeVars(stepTheme)}>
+          <SplashScreen />
+          <div
+            aria-hidden="true"
+            className="fixed inset-0"
+            style={{ background: "var(--step-bg)" }}
           />
-
-          <section className="mt-8 flex-1 overflow-x-clip">
-            <div
-              key={stepIdx}
-              className={direction === "forward" ? "animate-step-forward" : "animate-step-back"}
-            >
-              {step === "welcome" && (
-                <WelcomeScreen
-                  golden={form.goldenTicket}
-                  setGolden={(v) => setField("goldenTicket", v)}
-                  onBegin={next}
-                  resumeAvailable={Boolean(savedProgress) && !resumeDecided}
-                  resumeStepLabel={savedProgress ? STEPS[savedProgress.stepIdx].label : ""}
-                  resumeLevel={savedProgress ? savedProgress.stepIdx + 1 : 0}
-                  totalLevels={STEPS.length}
-                  onResume={resumeProgress}
-                  onDiscard={discardProgress}
-                />
-              )}
-              {step === "path" && (
-                <PathScreen
-                  paths={paths}
-                  selected={form.path}
-                  onSelect={(p) => setField("path", p)}
-                />
-              )}
-              {step === "identity" && (
-                <IdentityScreen
-                  form={form}
-                  setField={setField}
-                  ticketError={ticketError}
-                  onRemoveTicket={() => setField("goldenTicket", "")}
-                />
-              )}
-              {step === "languages" && (
-                <OtherLanguagesScreen
-                  motherTongue={form.motherTongue}
-                  languages={form.otherLanguages}
-                  setLanguages={(next) => setField("otherLanguages", next)}
-                />
-              )}
-              {step === "story" && (
-                <StoryScreen
-                  story={form.story}
-                  setStory={(v) => setField("story", v)}
-                  beings={form.beings}
-                  setBeing={(i, patch) =>
-                    setForm((f) => {
-                      const next = [...f.beings] as FormState["beings"];
-                      next[i] = { ...next[i], ...patch };
-                      return { ...f, beings: next };
-                    })
-                  }
-                  evaluating={evaluating}
-                  error={evalError}
-                  onSkipEvaluation={skipEvaluation}
-                />
-              )}
-              {step === "result" && (
-                <ResultScreen paths={paths} form={form} evaluation={evaluation} />
-              )}
-              {step === "quiz" && (
-                <QuizScreen
-                  answers={form.quizAnswers}
-                  setAnswer={setQuizAnswer}
-                  pageIdx={quizPage}
-                  setPageIdx={setQuizPage}
-                  totalXp={xp}
-                  onBack={back}
-                  onFinish={next}
-                  onPageComplete={completeQuizPage}
-                  introDone={quizIntroDone}
-                  setIntroDone={setQuizIntroDone}
-                />
-              )}
-              {step === "agreements" && (
-                <AgreementsScreen
-                  agreements={agreements}
-                  accepted={form.agreementsAccepted}
-                  setAccepted={setAgreementAccepted}
-                  answers={form.agreementAnswers}
-                  setAnswer={setAgreementAnswer}
-                  onBack={back}
-                  onFinish={next}
-                />
-              )}
-              {step === "journey" && (
-                <JourneyScreen
-                  form={form}
-                  xp={xp}
-                  submitFailed={submitFailed}
-                  submitBusy={submitBusy}
-                  onRetry={completeCeremony}
-                />
-              )}
-            </div>
-          </section>
-
-          {step !== "welcome" && step !== "quiz" && step !== "agreements" && (
-            <FormNav
-              onBack={back}
-              onNext={next}
-              canAdvance={canAdvance}
-              busy={evaluating}
-              nextLabel={
-                evaluating
-                  ? "Reading your words..."
-                  : step === "story"
-                    ? "See your Ceremony"
-                    : "Next"
-              }
-              status={blockedReason || undefined}
-              label={pathName ?? undefined}
-              done={stepIdx === STEPS.length - 1 ? "Welcome to the river." : undefined}
+          <XpToast show={showXpToast} amount={xpToastAmount} />
+          <main
+            className={`relative z-[1] mx-auto flex min-h-dvh flex-col px-5 py-[52px] pb-[90px] ${
+              step === "quiz" ? "max-w-3xl min-[900px]:max-w-6xl" : "max-w-3xl"
+            }`}
+          >
+            <CeremonyHeader
+              onHome={() => goTo("welcome")}
+              name={showIdentityBadge ? fullName : null}
+              pathName={showIdentityBadge ? pathName : null}
+              stepIdx={stepIdx}
+              totalSteps={STEPS.length}
+              xp={xp}
+              stepLabel={STEPS[stepIdx].label}
+              identityDone={stepIdx > identityIdx}
+              storyDone={stepIdx > storyIdx}
+              checkinDone={stepIdx > quizIdx}
+              agreementsDone={stepIdx > agreementsIdx}
             />
-          )}
-        </main>
-      </div>
+
+            <section className="mt-8 flex-1 overflow-x-clip">
+              <div
+                key={stepIdx}
+                className={direction === "forward" ? "animate-step-forward" : "animate-step-back"}
+              >
+                {step === "welcome" && (
+                  <WelcomeScreen
+                    golden={form.goldenTicket}
+                    setGolden={(v) => setField("goldenTicket", v)}
+                    onBegin={next}
+                    resumeAvailable={Boolean(savedProgress) && !resumeDecided}
+                    resumeStepLabel={savedProgress ? STEPS[savedProgress.stepIdx].label : ""}
+                    resumeLevel={savedProgress ? savedProgress.stepIdx + 1 : 0}
+                    totalLevels={STEPS.length}
+                    onResume={resumeProgress}
+                    onDiscard={discardProgress}
+                  />
+                )}
+                {step === "path" && (
+                  <PathScreen
+                    paths={paths}
+                    selected={form.path}
+                    onSelect={(p) => setField("path", p)}
+                  />
+                )}
+                {step === "identity" && (
+                  <IdentityScreen
+                    form={form}
+                    setField={setField}
+                    ticketError={ticketError}
+                    onRemoveTicket={() => setField("goldenTicket", "")}
+                  />
+                )}
+                {step === "languages" && (
+                  <OtherLanguagesScreen
+                    motherTongue={form.motherTongue}
+                    languages={form.otherLanguages}
+                    setLanguages={(next) => setField("otherLanguages", next)}
+                  />
+                )}
+                {step === "story" && (
+                  <StoryScreen
+                    story={form.story}
+                    setStory={(v) => setField("story", v)}
+                    beings={form.beings}
+                    setBeing={(i, patch) =>
+                      setForm((f) => {
+                        const next = [...f.beings] as FormState["beings"];
+                        next[i] = { ...next[i], ...patch };
+                        return { ...f, beings: next };
+                      })
+                    }
+                    evaluating={evaluating}
+                    error={evalError}
+                    onSkipEvaluation={skipEvaluation}
+                  />
+                )}
+                {step === "result" && (
+                  <ResultScreen paths={paths} form={form} evaluation={evaluation} />
+                )}
+                {step === "quiz" && (
+                  <QuizScreen
+                    answers={form.quizAnswers}
+                    setAnswer={setQuizAnswer}
+                    pageIdx={quizPage}
+                    setPageIdx={setQuizPage}
+                    totalXp={xp}
+                    onBack={back}
+                    onFinish={next}
+                    onPageComplete={completeQuizPage}
+                    introDone={quizIntroDone}
+                    setIntroDone={setQuizIntroDone}
+                  />
+                )}
+                {step === "agreements" && (
+                  <AgreementsScreen
+                    agreements={agreements}
+                    accepted={form.agreementsAccepted}
+                    setAccepted={setAgreementAccepted}
+                    answers={form.agreementAnswers}
+                    setAnswer={setAgreementAnswer}
+                    onBack={back}
+                    onFinish={next}
+                  />
+                )}
+                {step === "journey" && (
+                  <JourneyScreen
+                    form={form}
+                    xp={xp}
+                    submitFailed={submitFailed}
+                    submitBusy={submitBusy}
+                    onRetry={completeCeremony}
+                  />
+                )}
+              </div>
+            </section>
+
+            {step !== "welcome" && step !== "quiz" && step !== "agreements" && (
+              <FormNav
+                onBack={back}
+                onNext={next}
+                canAdvance={canAdvance}
+                busy={evaluating}
+                nextLabel={
+                  evaluating
+                    ? "Reading your words..."
+                    : step === "story"
+                      ? "See your Ceremony"
+                      : "Next"
+                }
+                status={blockedReason || undefined}
+                label={pathName ?? undefined}
+                done={stepIdx === STEPS.length - 1 ? "Welcome to the river." : undefined}
+              />
+            )}
+          </main>
+        </div>
+      </QuizLayoutContext.Provider>
     </CeremonyTextContext.Provider>
   );
 }

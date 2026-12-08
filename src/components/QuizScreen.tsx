@@ -2,24 +2,20 @@ import { memo, useState, type ReactNode } from "react";
 import { Clock, Zap } from "lucide-react";
 import { FormNav } from "@/components/FormNav";
 import { SaveNote } from "@/components/SaveNote";
-import type { QuizScale } from "@/lib/quiz.data";
+import type { QuizAnimation, QuizScale, QuizTheme } from "@/lib/quiz.data";
 import {
-  PAGE_TO_SCREEN,
-  QUIZ_PAGES,
-  QUIZ_SCREENS,
-  QUIZ_THEMES,
-  TOTAL_QUIZ_QUESTIONS,
   XP_PER_QUIZ_PAGE,
   estimateQuizMinutes,
   formatQuizMinutesRange,
   questionsFromScreen,
+  type QuizLayout,
   type QuizPage,
-  type QuizTheme,
 } from "@/lib/quiz.pages";
+import { useQuizLayout } from "@/lib/quiz-context";
 
 /** Screen holding a page, clamped so a stale saved index can't fall out of range. */
-const screenOf = (pageIdx: number) =>
-  PAGE_TO_SCREEN[Math.min(Math.max(pageIdx, 0), QUIZ_PAGES.length - 1)];
+const screenOf = (quiz: QuizLayout, pageIdx: number) =>
+  quiz.pageToScreen[Math.min(Math.max(pageIdx, 0), quiz.pages.length - 1)];
 
 /** Badge shown on each theme's reward screen, in theme order. */
 const THEME_BADGES = [
@@ -31,15 +27,16 @@ const THEME_BADGES = [
 ];
 
 /**
- * Animation played once on a theme's reward screen, keyed by the theme that
- * was just completed. Themes without an entry fall back to the badge.
+ * Animation played once on a theme's reward screen. Each theme picks one in
+ * Wagtail; "badge" shows the badge instead of a video.
  */
-const THEME_VIDEOS: Record<string, string> = {
-  imagination: "/design/transitions/imagine-bloom.mp4",
-  relations: "/design/transitions/pigeon-takeoff.mp4",
-  "ways-of-being": "/design/transitions/paper-crane-fold.mp4",
-  logic: "/design/transitions/puzzle-snap.mp4",
-  "indigenous-systems": "/design/transitions/australia-glow.mp4",
+const THEME_VIDEOS: Record<QuizAnimation, string | null> = {
+  "imagine-bloom": "/design/transitions/imagine-bloom.mp4",
+  "pigeon-takeoff": "/design/transitions/pigeon-takeoff.mp4",
+  "paper-crane-fold": "/design/transitions/paper-crane-fold.mp4",
+  "puzzle-snap": "/design/transitions/puzzle-snap.mp4",
+  "australia-glow": "/design/transitions/australia-glow.mp4",
+  badge: null,
 };
 
 export function QuizScreen({
@@ -72,16 +69,17 @@ export function QuizScreen({
   introDone: boolean;
   setIntroDone: (done: boolean) => void;
 }) {
+  const quiz = useQuizLayout();
   const [direction, setDirection] = useState<"forward" | "back">("forward");
   // Theme whose reward screen is showing, between its last screen and the next theme.
   const [rewardTheme, setRewardTheme] = useState<number | null>(null);
 
-  const screenIdx = screenOf(pageIdx);
-  const screen = QUIZ_SCREENS[screenIdx];
+  const screenIdx = screenOf(quiz, pageIdx);
+  const screen = quiz.screens[screenIdx];
   const lastPageIdx = screen.pageIdxs[screen.pageIdxs.length - 1];
   const isFirst = screenIdx === 0;
-  const isLast = screenIdx === QUIZ_SCREENS.length - 1;
-  const isThemeEnd = QUIZ_SCREENS[screenIdx + 1]?.themeIdx !== screen.themeIdx;
+  const isLast = screenIdx === quiz.screens.length - 1;
+  const isThemeEnd = quiz.screens[screenIdx + 1]?.themeIdx !== screen.themeIdx;
 
   const scrollTop = () => window.scrollTo({ top: 0, behavior: "smooth" });
 
@@ -101,14 +99,16 @@ export function QuizScreen({
     }
     setDirection("back");
     // Clamped: several clicks before a re-render must not push the index out of range.
-    setPageIdx((i) => QUIZ_SCREENS[Math.max(screenOf(i) - 1, 0)].pageIdxs[0]);
+    setPageIdx((i) => quiz.screens[Math.max(screenOf(quiz, i) - 1, 0)].pageIdxs[0]);
     scrollTop();
   };
 
   const advanceScreen = () => {
     setRewardTheme(null);
     setDirection("forward");
-    setPageIdx((i) => QUIZ_SCREENS[Math.min(screenOf(i) + 1, QUIZ_SCREENS.length - 1)].pageIdxs[0]);
+    setPageIdx(
+      (i) => quiz.screens[Math.min(screenOf(quiz, i) + 1, quiz.screens.length - 1)].pageIdxs[0],
+    );
     scrollTop();
   };
 
@@ -160,7 +160,7 @@ export function QuizScreen({
         <ThemeReward
           themeIdx={rewardTheme}
           totalXp={totalXp}
-          answered={QUIZ_PAGES.slice(0, lastPageIdx + 1).reduce((n, p) => n + p.questionCount, 0)}
+          answered={quiz.pages.slice(0, lastPageIdx + 1).reduce((n, p) => n + p.questionCount, 0)}
           onContinue={advanceScreen}
         />
         <FormNav
@@ -168,13 +168,13 @@ export function QuizScreen({
           backLabel="Back"
           onNext={goNext}
           nextLabel={isLast ? "Continue" : "Keep going"}
-          label={`Next: ${QUIZ_THEMES[rewardTheme + 1]?.title ?? "Agreements"}`}
+          label={`Next: ${quiz.themes[rewardTheme + 1]?.title ?? "Agreements"}`}
         />
       </>
     );
   }
 
-  const theme = QUIZ_THEMES[screen.themeIdx];
+  const theme = quiz.themes[screen.themeIdx];
   const pair = screen.pageIdxs.length > 1;
   const xpForScreen = screen.pageIdxs.length * XP_PER_QUIZ_PAGE;
 
@@ -190,7 +190,7 @@ export function QuizScreen({
           <QuizCard
             key={pi}
             showHeader={n === 0}
-            page={QUIZ_PAGES[pi]}
+            page={quiz.pages[pi]}
             themeIdx={screen.themeIdx}
             theme={theme}
             single={!pair}
@@ -203,7 +203,7 @@ export function QuizScreen({
       <div className="mx-auto mt-6 max-w-xl">
         <QuizProgressDots current={screenIdx} />
         <TimeNote className="mt-4 text-[var(--step-fg-soft)]">
-          {formatMinutesLeft(estimateQuizMinutes(questionsFromScreen(screenIdx)))}
+          {formatMinutesLeft(estimateQuizMinutes(questionsFromScreen(quiz, screenIdx)))}
         </TimeNote>
         <SaveNote className="mt-5 text-[var(--step-fg-soft)]" />
       </div>
@@ -213,7 +213,7 @@ export function QuizScreen({
         backLabel="Back"
         onNext={goNext}
         nextLabel={isLast ? "Continue" : "Next"}
-        label={`Screen ${screenIdx + 1} of ${QUIZ_SCREENS.length} · +${xpForScreen} Energy`}
+        label={`Screen ${screenIdx + 1} of ${quiz.screens.length} · +${xpForScreen} Energy`}
       />
     </>
   );
@@ -224,6 +224,7 @@ export function QuizScreen({
  * (Asana, Becky Davis): keep the wording exactly as written.
  */
 function QuizIntro() {
+  const { totalQuestions } = useQuizLayout();
   return (
     <div className="ceremony-card mx-auto max-w-xl p-7 sm:p-10 min-[900px]:max-w-2xl min-[900px]:p-12">
       <div className="font-mono text-[11px] tracking-[0.16em] text-secondary uppercase">
@@ -239,7 +240,7 @@ function QuizIntro() {
       </p>
 
       <div className="mt-7 grid gap-2.5 rounded-[18px] bg-primary-soft p-[18px] text-ink/80">
-        <TimeNote>This usually takes {formatQuizMinutesRange(TOTAL_QUIZ_QUESTIONS)}.</TimeNote>
+        <TimeNote>This usually takes {formatQuizMinutesRange(totalQuestions)}.</TimeNote>
         <SaveNote />
       </div>
     </div>
@@ -279,6 +280,7 @@ function QuizCard({
   answers: Record<string, number>;
   setAnswer: (id: string, value: number) => void;
 }) {
+  const themeCount = useQuizLayout().themes.length;
   return (
     <div
       className={`ceremony-card h-full w-full overflow-x-clip p-7 sm:p-10 min-[900px]:p-8 ${
@@ -288,7 +290,7 @@ function QuizCard({
       {showHeader && (
         <>
           <div className="font-mono text-[11px] tracking-[0.16em] text-secondary uppercase">
-            Theme {themeIdx + 1} of {QUIZ_THEMES.length} — {theme.title}
+            Theme {themeIdx + 1} of {themeCount} — {theme.title}
           </div>
           <p className="mt-1.5 text-[13px] leading-relaxed text-ink/70">{theme.blurb}</p>
         </>
@@ -343,11 +345,12 @@ function ThemeReward({
   answered: number;
   onContinue: () => void;
 }) {
-  const theme = QUIZ_THEMES[themeIdx];
-  const next = QUIZ_THEMES[themeIdx + 1];
-  const themePages = QUIZ_PAGES.filter((p) => p.themeIdx === themeIdx).length;
+  const quiz = useQuizLayout();
+  const theme = quiz.themes[themeIdx];
+  const next = quiz.themes[themeIdx + 1];
+  const themePages = quiz.pages.filter((p) => p.themeIdx === themeIdx).length;
 
-  const videoSrc = THEME_VIDEOS[theme.key];
+  const videoSrc = THEME_VIDEOS[theme.animation];
 
   return (
     // data-quiz-milestone switches the page to the design's blue milestone
@@ -371,7 +374,7 @@ function ThemeReward({
       )}
 
       <div className="mt-4 font-mono text-[11px] tracking-[0.16em] text-[var(--step-label)] uppercase">
-        Theme {themeIdx + 1} of {QUIZ_THEMES.length} complete
+        Theme {themeIdx + 1} of {quiz.themes.length} complete
       </div>
       <h2 className="mt-2 text-[36px] leading-[1.02] text-white uppercase">
         You made it through {theme.title}
@@ -388,7 +391,7 @@ function ThemeReward({
       >
         <XpTile label="This theme" value={`+${themePages * XP_PER_QUIZ_PAGE}`} />
         <XpTile label="Total Energy" value={String(totalXp)} />
-        <XpTile label="Answered" value={`${answered}/${TOTAL_QUIZ_QUESTIONS}`} />
+        <XpTile label="Answered" value={`${answered}/${quiz.totalQuestions}`} />
       </ul>
 
       <SaveNote className="mx-auto mt-7 max-w-md justify-center text-left text-[var(--step-fg-soft)]" />
@@ -475,7 +478,7 @@ function MilestoneStar({
 }
 
 // Memoized so dragging one slider only re-renders that row: `scale` is a
-// stable module-level array reference and `onChange` is the stable
+// stable array reference (the quiz layout is built once per visit) and `onChange` is the stable
 // `setQuizAnswer` callback from the parent, so props are shallow-equal
 // (and this bails out of re-rendering) for every sibling question.
 const QuizQuestionRow = memo(function QuizQuestionRow({
@@ -515,7 +518,7 @@ const QuizQuestionRow = memo(function QuizQuestionRow({
               background: value === 0 ? "var(--color-primary-soft)" : "oklch(0.99 0.01 85)",
             }}
           >
-            No
+            {scale[0]}
           </button>
           <button
             onClick={() => onChange(id, 1)}
@@ -526,7 +529,7 @@ const QuizQuestionRow = memo(function QuizQuestionRow({
               background: value === 1 ? "var(--color-primary-soft)" : "oklch(0.99 0.01 85)",
             }}
           >
-            Yes
+            {scale[1]}
           </button>
         </div>
       ) : (
@@ -578,10 +581,11 @@ const QuizQuestionRow = memo(function QuizQuestionRow({
 // Memoized so slider drags (which change `answers`, not the page) don't
 // re-render every dot on each tick.
 const QuizProgressDots = memo(function QuizProgressDots({ current }: { current: number }) {
+  const { screens } = useQuizLayout();
   return (
     <div aria-hidden="true">
       <div className="flex flex-wrap items-center gap-1">
-        {QUIZ_SCREENS.map((sc, i) => (
+        {screens.map((sc, i) => (
           <span
             key={i}
             className="h-1.5 w-4 rounded-full transition-all duration-300"
@@ -592,7 +596,7 @@ const QuizProgressDots = memo(function QuizProgressDots({ current }: { current: 
                   : i === current
                     ? "var(--color-primary)"
                     : "oklch(0.16 0.02 280 / 0.15)",
-              marginLeft: i > 0 && QUIZ_SCREENS[i - 1].themeIdx !== sc.themeIdx ? 6 : 0,
+              marginLeft: i > 0 && screens[i - 1].themeIdx !== sc.themeIdx ? 6 : 0,
             }}
           />
         ))}
